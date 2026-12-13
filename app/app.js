@@ -3,6 +3,7 @@ import * as tts from './tts.js';
 import { STYLE10, NEED_S, tfClaim } from './styles10.js';
 import { STYLE2, NEED2, DUO_MAX, meaning1 } from './styles2.js';
 import { CAST, CAST_IDS } from './chars.js';
+import { STYLE3, NEED3, SET_N, pickSet } from './styles3.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const store = {
@@ -14,16 +15,17 @@ const TOPICS = { all: 'كل المواضيع', daily: 'الحياة اليومي
 const STYLES = {
   dict: { name: 'القاموس — خمّن المعنى', badge: 'الأقوى: 17 ألف – 123 ألف مشاهدة', desc: 'صفحة قاموس قديمة، الكلمة مظللة بالأصفر وعلامة استفهام حمراء ثلاثية الأبعاد. بلا معنى مكتوب: الصوت ينطق الكلمة فقط، والمتابعون يخمّنون.' },
   teacher: { name: 'المعلّم', badge: 'قوي: 14 ألف – 24 ألف', desc: 'معلّم بقميص أزرق أمام السبورة، المعنى العربي كبير بالأصفر والبرتقالي وتحته الكلمة الإنجليزية مع علامة استفهام.' },
+  ...STYLE3,
   ...STYLE2,
   ...STYLE10,
   quiz: { name: 'اختبر نفسك', badge: 'تجريبي', desc: 'سؤال بثلاثة خيارات وعدّ تنازلي ثم الحل.' },
 };
-const GROUPS = [['جديد — حوار كرتوني وسريع', ['c_duo', 'f_fast']], ['الأقوى على صفحتك', ['dict', 'teacher']], ['سينمائي — أساليب برنامجك كفيديو جاهز', Object.keys(STYLE10).filter(k => STYLE10[k].kind === 'cine')], ['تفاعلي — يرفع التعليقات والمشاركات', [...Object.keys(STYLE10).filter(k => STYLE10[k].kind === 'int'), 'quiz']]];
-const kindOf = st => STYLE10[st]?.kind || STYLE2[st]?.kind || st;
-const needOf = st => NEED_S[st] ?? NEED2[st];
+const GROUPS = [['ترند — مصمّمة لخوارزميات تيك توك وريلز', Object.keys(STYLE3)], ['جديد — حوار كرتوني وسريع', ['c_duo', 'f_fast']], ['الأقوى على صفحتك', ['dict', 'teacher']], ['سينمائي — أساليب برنامجك كفيديو جاهز', Object.keys(STYLE10).filter(k => STYLE10[k].kind === 'cine')], ['تفاعلي — يرفع التعليقات والمشاركات', [...Object.keys(STYLE10).filter(k => STYLE10[k].kind === 'int'), 'quiz']]];
+const kindOf = st => STYLE10[st]?.kind || STYLE2[st]?.kind || STYLE3[st]?.kind || st;
+const needOf = st => NEED_S[st] ?? NEED2[st] ?? NEED3[st];
 // Android app bridge (the Kotlin shell): native text-to-speech and saving to the gallery
 const NATIVE = window.NutqAndroid || null;
-const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, example: true, page: 'نُطق | Nutq', duoA: 'omar', duoB: 'bolbol' }, store.get('settings', {}));
+const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, dialect: 'iq', example: true, page: 'نُطق | Nutq', duoA: 'omar', duoB: 'bolbol' }, store.get('settings', {}));
 if (S.teacher === 'auto') S.teacher = 'm';
 if (!LEVELS.some(([v]) => v === S.level)) S.level = 'C1';
 if (!STYLES[S.style]) S.style = 'dict';
@@ -152,7 +154,7 @@ function renderStyle() {
   const isT = S.style === 'teacher', isQ = S.style === 'quiz', isD = S.style === 'dict', kd = kindOf(S.style);
   $('#themeH').hidden = !isQ; $('#themes').hidden = !isQ; $('#teacherOpts').hidden = !isT;
   $('#bgClear').hidden = !bgImg && !bgVid;
-  $('#exRow').hidden = isD || kd === 'int' || kd === 'new'; $('#shot2Row').hidden = !isD; $('#guessRow').hidden = isQ || kd === 'int' || S.style === 'c_duo'; $('#duoOpts').hidden = S.style !== 'c_duo';
+  $('#exRow').hidden = isD || kd === 'int' || kd === 'new' || kd === 'trend'; $('#shot2Row').hidden = !isD; $('#guessRow').hidden = isQ || kd === 'int' || kd === 'trend' || S.style === 'c_duo'; $('#duoOpts').hidden = S.style !== 'c_duo';
   $('#guessLbl').textContent = S.style === 'f_fast' ? 'بطاقة في النهاية: «اكتب جملة وتابع»' : kd === 'cine' ? 'بطاقة في النهاية: «احفظ وتابع»' : isT ? 'بطاقة في النهاية: «تابع واكتب جملة»' : 'بطاقة في النهاية: «خمّن المعنى»';
   $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) => `<button class="sw" data-th="${k}" aria-pressed="${S.theme === k}" title="${t.name}" aria-label="${t.name}" style="background:${t.bg}"><i style="background:${t.hl}"></i></button>`).join('');
 }
@@ -161,7 +163,7 @@ $('#themes').addEventListener('click', e => { const b = e.target.closest('[data-
 $('#board').innerHTML = Object.entries(BOARDS).map(([k, b]) => `<option value="${k}">${b.name}</option>`).join('');
 $('#voice').innerHTML = Object.entries(tts.VOICES).map(([k, v]) => `<option value="${k}">${v.name}${k === 'af_heart' || k === 'am_michael' ? ' — جاهز فورًا لكلمات البنك' : ''}</option>`).join('');
 $('#music').innerHTML = Object.entries(MUSIC).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
-for (const id of ['board', 'teacher', 'voice', 'music']) { $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
+for (const id of ['board', 'teacher', 'voice', 'music', 'dialect']) { $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
 $('#vol').value = S.vol; $('#vol').addEventListener('input', e => { S.vol = +e.target.value; save(); });
 for (const id of ['example', 'shot2', 'guess']) { $('#' + id).checked = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.checked; save(); drawStatic(); }); }
 for (const id of ['duoA', 'duoB']) { $('#' + id).innerHTML = CAST_IDS.map(k => `<option value="${k}">${CAST[k].name}</option>`).join(''); $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
@@ -260,8 +262,24 @@ async function duoClips(e) {
   for (const key of Object.keys(out)) if (!out[key]) delete out[key];
   clipCache.set(k, out); return out;
 }
+// the multi-word trend styles: the English word and the Arabic meaning of every word in the set
+async function setClips(e, set) {
+  const k = ['set', S.style, S.voice, ...set.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
+  const out = {};
+  for (let i = 0; i < set.length; i++) {
+    const x = set[i];
+    let w = x.userW ? await decCtx().decodeAudioData(await x.userW.arrayBuffer()) : (bankOf(x)?.w === x.w ? await bankClip(bankOf(x), 'w') : null);
+    if (!w && tts.ready()) w = f32ToBuffer(await tts.synth(x.w + '.', S.voice, .85));
+    if (!w) w = await nativeSynth(x.w, 'en');
+    if (!w) throw { code: 'engine' };
+    out['w' + i] = w;
+    const a = await arClip(x); if (a) out['a' + i] = a;
+  }
+  clipCache.set(k, out); return out;
+}
 async function getClips(e) {
   if (S.style === 'c_duo') return duoClips(e);
+  if (SET_N[S.style]) return setClips(e, setOf(e));
   const ns = needOf(S.style), needS = !!e.ex && (ns === 'always' || (ns !== 'no' && S.example && S.style !== 'dict'));
   const k = [S.voice, e.w, e.ex, e.ar, e.userW?.name, e.userS?.name, needS, S.style !== 'dict'].join('|');
   if (clipCache.has(k)) return clipCache.get(k);
@@ -282,9 +300,10 @@ async function getClips(e) {
   clipCache.set(k, out);
   return out;
 }
+const setOf = e => SET_N[S.style] ? pickSet(S.style, e, bank.length ? bank : sel, used) : null;
 function optsFor(e) {
   const g = tts.VOICES[S.voice]?.g || 'f';
-  return { bgImg, bgVid, duoA: S.duoA, duoB: S.duoB, theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), tf: tfClaim(e, bank.length ? bank : sel), filler: filler(e) };
+  return { set: setOf(e), bgImg, bgVid, duoA: S.duoA, duoB: S.duoB, theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), tf: tfClaim(e, bank.length ? bank : sel), filler: filler(e) };
 }
 // neighbouring headwords for the dictionary page, in alphabetical order around the word
 function filler(e) {
@@ -311,7 +330,7 @@ function drawStatic() {
   const d = cached ? { w: cached[1].w?.duration, s: cached[1].s?.duration } : { w: 1, s: 2.8 };
   const o = optsFor(e), p = makePlan(S.style, e, d, o);
   const kd = kindOf(S.style);
-  const t = S.style === 'c_duo' ? p.caps[0].arAt + .4 : S.style === 'f_fast' ? 1.0 : kd === 'cine' ? p.tMean + .9 : S.style === 'i_use' ? (p.tEx != null ? p.tEx + 1 : p.tPron + 1) : kd === 'int' ? p.tReveal + (S.style === 'i_blank' ? 1.2 : 1.6) : S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
+  const t = SET_N[S.style] ? p.items[0].rev + .7 : S.style === 't_stop' ? (p.tEx != null ? p.tEx + 1.2 : p.tMean + 1) : S.style === 'c_duo' ? p.caps[0].arAt + .4 : S.style === 'f_fast' ? 1.0 : kd === 'cine' ? p.tMean + .9 : S.style === 'i_use' ? (p.tEx != null ? p.tEx + 1 : p.tPron + 1) : kd === 'int' ? p.tReveal + (S.style === 'i_blank' ? 1.2 : 1.6) : S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
   drawFrame(ctx, t, e, p, o, null);
   $('#curLabel').innerHTML = sel.length ? `الكلمة ${cur + 1} من ${sel.length}: <span>${esc(e.w)}</span>` : 'معاينة بكلمة مثال';
   $('#prev').disabled = cur <= 0; $('#next').disabled = cur >= sel.length - 1;
@@ -368,8 +387,25 @@ $('#recS').addEventListener('change', ev => { const e = curEntry(); if (e && ev.
 $('#recClear').addEventListener('click', () => { const e = curEntry(); if (e) { delete e.userW; delete e.userS; renderEditor(); toast('رجعنا للصوت الآلي'); } });
 
 const POST_TAGS = { daily: '#الحياة_اليومية', emotions: '#المشاعر', personality: '#صفات', work: '#انجليزي_للعمل', money: '#المال', travel: '#السفر', food: '#الطعام', health: '#الصحة', nature: '#الطبيعة', tech: '#تكنولوجيا', study: '#دراسة', relations: '#علاقات', phrasal: '#phrasal_verbs' };
-function makePost(e, style, variant = 0) {
+// Iraqi → simplified Standard Arabic for the post text (the user picks the dialect in the style tab)
+// whole-word match (Arabic letters on either side mean it is part of another word)
+const AW = (w, r) => [new RegExp(`(?<![\\u0621-\\u064A])${w}(?![\\u0621-\\u064A])`, 'g'), r];
+const MSA = [
+  [/ويه صديق يحب يتعلم إنگليزي/g, 'مع صديق يحب تعلّم الإنجليزية'], [/خلّوا الصوت شغّال/g, 'شغّلوا الصوت'], [/ قول "/g, ' قُل "'], [/بطّل تقول/g, 'توقّف عن قول'],
+  [/الناس تقول/g, 'الناس يقولون'], [/والمحترفين يقولون/g, 'والمحترفون يقولون'], [/فإنت محترف/g, 'فأنت محترف'], [/عرفتوا/g, 'عرفتم'], [/كنتوا تعرفون/g, 'كنتم تعرفون'],
+  [/حاولوا تحفظون/g, 'حاولوا أن تحفظوا'], [/حتى ترجعوله/g, 'لترجعوا إليه'], [/حتى توصلكم/g, 'لتصلكم'], [/حتى توصلك/g, 'لتصلك'], [/حتى يخمّن/g, 'ليخمّن'], [/حتى يجاوب/g, 'ليجيب'], [/حتى يتحدّاك/g, 'ليتحدّاك'],
+  [/راح أثبّته/g, 'سأثبّته'], [/راح أثبّت/g, 'سأثبّت'], [/ينثبت/g, 'يُثبَّت'], [/لا يطلع/g, 'أن يظهر'], [/قبل ما /g, 'قبل أن '], [/وكتبوا/g, 'واكتبوا'],
+  [/بالإنگليزي(?!ة)/g, 'بالإنجليزية'], [/إنگليزية/g, 'إنجليزية'], [/إنگليزيتك/g, 'إنجليزيتك'], [/انگليزي/g, 'انجليزي'], [/إنگليزي(?![ةت])/g, 'الإنجليزية'],
+  [/ورا بعض/g, 'متتالية'], [/هالـ/g, 'هذه الـ'], [/هالكلمات/g, 'هذه الكلمات'], [/هالجملة/g, 'هذه الجملة'], [/هاي الكلمة/g, 'هذه الكلمة'], [/بالتعليقات/g, 'في التعليقات'], [/بآخر/g, 'في آخر'],
+  AW('خلّوا', 'اجعلوا'), AW('شنو', 'ما'), AW('شكد', 'ما'), AW('شلون', 'كيف'), AW('ويه', 'مع'), AW('وياك', 'معك'), AW('وياه', 'معه'), AW('منو', 'من'), AW('هسه', 'الآن'),
+  AW('تكدر', 'تستطيع'), AW('يكدر', 'يستطيع'), AW('راح', 'سوف'), AW('دزّوها', 'أرسلوها'), AW('تاگ', 'أشِر'), AW('هاي', 'هذه'), AW('هذي', 'هذه'), AW('بيها', 'بها'), AW('بيه', 'فيه'),
+  AW('شوفوا', 'انظروا'), AW('وحدة', 'واحدة'), AW('تخلّي', 'تجعل'), AW('بس', 'فقط'), AW('إنت', 'أنت'), AW('إلك', 'لك'), AW('الجاية', 'القادمة'), AW('عيدوا', 'أعيدوا'), AW('ثواني', 'ثوانٍ'),
+];
+const dialect = txt => S.dialect === 'msa' ? MSA.reduce((x, [r, v]) => x.replace(r, v), txt) : txt;
+function makePost(e, style, variant = 0) { return dialect(makePost0(e, style, variant)); }
+function makePost0(e, style, variant = 0) {
   const n = (keyOf(e).length + variant) % 4, page = S.page;
+  if (STYLE3[style]) return trendPost(e, style, n, page);
   const wt = '#' + e.w.replace(/[^A-Za-z]+/g, '_').replace(/^_|_$/g, '');
   const tags = ['#تعلم_الانجليزية', '#EnglishVocabulary', '#نطق', '#كلمة_اليوم', '#انگليزي', '#LearnEnglish', style === 'i_blank' ? '#أكمل_الفراغ' : wt].join(' ');
   if (style === 'dict' || style === 'quiz') {
@@ -398,6 +434,15 @@ function makePost(e, style, variant = 0) {
   // teacher: the meaning is on screen, so ask for a sentence
   const hooks = [`كلمة اليوم: ${e.w} 👨‍🏫`, `تعرفون هاي الكلمة؟ ${e.w} ✨`, `${e.w} = ${e.ar} 📖`, `تعلّم كلمة جديدة بعشر ثواني ⏱️ ${e.w}`];
   return [hooks[n], '', `📖 المعنى: ${e.ar}`, `🗣️ النطق: ${e.pr}`, '', `💬 اكتبوا جملة بيها بالتعليقات وأنا أصححها`, `🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`, '', tags].join('\n');
+}
+
+function trendPost(e, style, n, page) {
+  const sh = (arr, i = 0) => arr[(n + i) % arr.length], follow = `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`;
+  const tags = ['#تعلم_الانجليزية', '#EnglishVocabulary', '#LearnEnglish', '#انگليزي', '#كلمة_اليوم', '#englishtips', '#fyp'];
+  if (style === 't_stop') return [sh([`🚫 بطّل تقول "${e.bs}" ✅ قول "${e.w}"`, `🚀 طوّر إنگليزيتك: بدل "${e.bs}" استعمل "${e.w}"`, `🔥 كلمة وحدة تخلّي كلامك أقوى: ${e.w}`, `😎 الناس تقول "${e.bs}"… والمحترفين يقولون "${e.w}"`]), '', `🔹 ${e.w} = ${e.ar}`, `🔹 النطق: ${e.pr}`, e.ex ? `🔹 مثال: ${e.ex}` : '', e.exar ? `   (${e.exar})` : '', '', `💬 اكتبوا جملة بيها بالتعليقات وأنا أصححها`, `📌 احفظوا الفيديو حتى ترجعوله`, follow, '', [...tags, '#طور_انجليزيتك'].join(' ')].filter((x, i, a) => x !== '' || a[i - 1] !== '').join('\n');
+  const set = setOf(e) || [e];
+  if (style === 't_level') return [sh([`🧠 اختبر مستواك: 3 كلمات من السهلة للصعبة… الثالثة للمحترفين بس 🔥`, `📊 شكد مستواك بالإنگليزي؟ جرّب هالـ3 كلمات`, `🎯 إذا عرفت الكلمة الثالثة فإنت محترف 😎`]), '', `💬 اكتبوا بالتعليقات: عرفتوا كم كلمة من 3؟`, `🤝 دزّوها لصديق وشوفوا منو مستواه أعلى`, follow, '', [...tags, '#اختبر_نفسك'].join(' ')].join('\n');
+  return [sh([`⚡ ${set.length} كلمات بسرعة… كم وحدة تعرف؟`, `🔥 تحدّي السرعة: ${set.length} كلمات إنگليزية، عدّ كم وحدة تعرف!`, `⏱️ ${set.length} كلمات ورا بعض — اكتب نتيجتك 👇`]), '', `💬 اكتبوا رقمكم بالتعليقات (من ${set.length})`, `🔁 عيدوا الفيديو وحاولوا تحفظون الكل`, `🤝 تاگ لصديقك حتى يتحدّاك`, follow, '', [...tags, '#تحدي'].join(' ')].join('\n');
 }
 
 let abort = null;
@@ -480,7 +525,7 @@ function addResult(e, out, dur) {
       if (!sample) return toast('الذكاء الاصطناعي غير متاح هنا.');
       const btn = ev.target; btn.disabled = true; const old = ta.value; ta.value = 'Claude يكتب…';
       try {
-        await sample(`Write a Facebook post caption for a short vocabulary Reel on an Arabic–English page called "${S.page}". Write it in Iraqi Arabic dialect (e.g. خلّوا، شنو، ويه، راح).
+        await sample(`Write a Facebook post caption for a short vocabulary Reel on an Arabic–English page called "${S.page}". ${S.dialect === 'msa' ? 'Write it in simple Modern Standard Arabic that every Arab reader understands.' : 'Write it in Iraqi Arabic dialect (e.g. خلّوا، شنو، ويه، راح).'}
 Word: ${e.w}.${style !== 'dict' && style !== 'quiz' ? ` The video shows the meaning (${e.ar}), so ask followers to write a sentence using the word.` : ` The video only pronounces the word; it is a guess-the-meaning challenge, so NEVER write or hint at the meaning (${e.ar}) anywhere in the post.`}
 Structure: ${style === 'dict' || style === 'quiz' ? 'a first line telling people to keep the sound on and guess the meaning in the comments' : style === 'i_guess' ? 'a first line challenging people to translate the example sentence (' + e.ex + ') in the comments' : style === 'i_blank' ? 'a first line challenging people to guess the missing word of the sentence in the comments (do not write the word itself)' : style === 'i_tf' ? 'a first line asking people to vote true or false in the comments' : 'a strong hook line about the word'}, ${style === 'i_blank' ? 'a hint with its first letter' : 'the word itself'}, a line saying the first correct answer will be pinned, a line asking to share with a friend, a line asking to follow the page for a new word every day, then 6–8 hashtags including #تعلم_الانجليزية and #EnglishVocabulary.
 Use a few emojis at line starts. Keep it under 70 words. Never mention any book, author or source. Reply with the post text only.`, { cache: false, onText: ({ text }) => ta.value = text });

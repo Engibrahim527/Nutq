@@ -9,6 +9,7 @@ const eInOut = x => x < .5 ? 4 * x ** 3 : 1 - ((-2 * x + 2) ** 3) / 2;
 
 import { STYLE10, makePlan10, draw10 } from './styles10.js';
 import { STYLE2, makePlan2, draw2 } from './styles2.js';
+import { STYLE3, makePlan3, draw3 } from './styles3.js';
 export { clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, arBlock, targetSpans, enSentence, enSentenceHand, drawQ, mix, shortMeaning };
 
 export const POS_AR = { noun: 'اسم', verb: 'فعل', adj: 'صفة', adv: 'ظرف', phrasal: 'فعل مركّب' };
@@ -183,11 +184,11 @@ export function stretch(p, at, d) {
   }
 }
 // when the Arabic meaning appears on screen, per style
-const MEAN_AT = { quiz: 'tReveal', teacher: 'tMean', m_macro: 'tMean', m_cyber: 'tMean', m_slate: 'tMean', m_gold: 'tMean', m_desk: 'tMean', m_manu: 'tMean', i_guess: 'tCard', i_blank: 'tCard', i_tf: 'tReveal', i_use: 'tPron' };
+const MEAN_AT = { quiz: 'tReveal', teacher: 'tMean', m_macro: 'tMean', m_cyber: 'tMean', m_slate: 'tMean', m_gold: 'tMean', m_desk: 'tMean', m_manu: 'tMean', i_guess: 'tCard', i_blank: 'tCard', i_tf: 'tReveal', i_use: 'tPron', t_stop: 'tMean' };
 const voiceEnd = (p, clips, from) => { let at = from; for (const v of p.voice) { const d = clips[v.k] || 0; if (v.at <= at && v.at + d > at - .15) at = v.at + d + .2; } return at; };
 export function makePlan(style, entry, clips, o) {
   const p = basePlan(style, entry, clips, o);
-  if (style === 'c_duo') return p;
+  if (style === 'c_duo' || style === 't_level' || style === 't_rapid') return p;
   // speak the Arabic meaning as it appears
   const mk = MEAN_AT[style];
   if (clips.a && mk && p[mk] != null) { const at = voiceEnd(p, clips, p[mk] + .3); stretch(p, at - .01, clips.a + .45); p.voice.push({ k: 'a', at }); p.tArEnd = at + clips.a + .2; }
@@ -209,6 +210,7 @@ function spreadPad(p, clips, d) {
 function basePlan(style, entry, clips, o) {
   if (STYLE10[style]) return makePlan10(style, entry, clips, o);
   if (STYLE2[style]) return makePlan2(style, entry, clips, o);
+  if (STYLE3[style]) return makePlan3(style, entry, clips, o);
   const w = clips.w || 1, s = clips.s || 3, ex = o.example !== false && entry.ex && style !== 'dict';
   const p = { style, voice: [], sfx: [] };
   if (style === 'quiz') {
@@ -251,6 +253,7 @@ export function drawFrame(ctx, t, entry, p, o, env) {
   const lvl = env ? env[Math.min(env.length - 1, Math.max(0, Math.floor(t * FPS)))] || 0 : 0;
   if (STYLE10[p.style]) return draw10(ctx, t, entry, p, o, lvl);
   if (STYLE2[p.style]) return draw2(ctx, t, entry, p, o, env);
+  if (STYLE3[p.style]) return draw3(ctx, t, entry, p, o, lvl);
   if (p.style === 'teacher') return drawTeacher(ctx, t, entry, p, o, lvl);
   if (p.style === 'quiz') return drawQuiz(ctx, t, entry, p, o, lvl);
   return drawDict(ctx, t, entry, p, o, lvl);
