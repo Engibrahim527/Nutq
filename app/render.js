@@ -8,6 +8,7 @@ const eBack = x => { const c = 1.70158, c3 = c + 1; return 1 + c3 * (x - 1) ** 3
 const eInOut = x => x < .5 ? 4 * x ** 3 : 1 - ((-2 * x + 2) ** 3) / 2;
 
 import { STYLE10, makePlan10, draw10 } from './styles10.js';
+import { STYLE2, makePlan2, draw2 } from './styles2.js';
 export { clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, arBlock, targetSpans, enSentence, enSentenceHand, drawQ, mix, shortMeaning };
 
 export const POS_AR = { noun: 'اسم', verb: 'فعل', adj: 'صفة', adv: 'ظرف', phrasal: 'فعل مركّب' };
@@ -172,6 +173,7 @@ function wordBox(ctx, th, word, cx, cy, t, at, qAt, qOutAt) {
 // clips: {w: seconds, s: seconds}. Returns {total, voice:[{k,at}], sfx:[{k,at,d}], ...times}
 export function makePlan(style, entry, clips, o) {
   if (STYLE10[style]) return makePlan10(style, entry, clips, o);
+  if (STYLE2[style]) return makePlan2(style, entry, clips, o);
   const w = clips.w || 1, s = clips.s || 3, ex = o.example !== false && entry.ex && style !== 'dict';
   const p = { style, voice: [], sfx: [] };
   if (style === 'quiz') {
@@ -213,6 +215,7 @@ export function makePlan(style, entry, clips, o) {
 export function drawFrame(ctx, t, entry, p, o, env) {
   const lvl = env ? env[Math.min(env.length - 1, Math.max(0, Math.floor(t * FPS)))] || 0 : 0;
   if (STYLE10[p.style]) return draw10(ctx, t, entry, p, o, lvl);
+  if (STYLE2[p.style]) return draw2(ctx, t, entry, p, o, env);
   if (p.style === 'teacher') return drawTeacher(ctx, t, entry, p, o, lvl);
   if (p.style === 'quiz') return drawQuiz(ctx, t, entry, p, o, lvl);
   return drawDict(ctx, t, entry, p, o, lvl);

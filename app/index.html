@@ -8,6 +8,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&family=Noto+Sans:wght@500&family=Noto+Serif:ital,wght@0,400;0,700;1,400&family=Patrick+Hand&family=Poppins:wght@600;800&display=swap">
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
 :root{color-scheme:light dark;--bg:light-dark(#ffffff,#121218);--ink:light-dark(#16161d,#f1f1f5);--sub:light-dark(#5d6272,#a6abbb);--card:light-dark(#f4f4f7,#1d1d26);--line:light-dark(#e3e3ea,#2c2c38);--red:#d7263d;--red2:light-dark(#b81d32,#ff5a6e);--hl:#ffe14d;--ok:#13a05f}
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
@@ -149,6 +150,11 @@ summary{font-weight:800;cursor:pointer;min-height:36px}
     <div id="teacherOpts" class="grid2" style="margin-top:12px" hidden>
       <label class="f"><span>السبورة</span><select id="board"></select></label>
       <label class="f"><span>الشخصية</span><select id="teacher"><option value="m">معلّم (قميص أزرق)</option><option value="f">معلّمة</option></select></label>
+    </div>
+    <div id="duoOpts" class="voicebox" style="margin-top:12px" hidden>
+      <strong>الحوار الكرتوني</strong>
+      <span class="note">فيديو واحد يجمع كلماتك المختارة (حتى 8 كلمات في الفيديو، والباقي في فيديو ثانٍ). سامي يسأل بالإنجليزي وبلبل يجاوب بالعربي. الخلفية شارع مرسوم، أو صورة من هاتفك.</span>
+      <div class="row"><label class="btn sm">اختر صورة خلفية<input type="file" accept="image/*" id="bgFile" hidden></label><button class="btn sm" id="bgClear" hidden>ارجع للشارع المرسوم</button></div>
     </div>
     <h3>الصوت والموسيقى</h3>
     <div class="grid2">

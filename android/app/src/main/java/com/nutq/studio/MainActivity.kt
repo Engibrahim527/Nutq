@@ -1,0 +1,211 @@
+package com.nutq.studio
+
+import android.annotation.SuppressLint
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.util.Base64
+import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.webkit.WebViewAssetLoader
+import java.io.File
+import java.io.FileOutputStream
+import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * Nutq Studio for Android.
+ * The video engine (drawing, music, encoding to MP4) is the same web engine as the online studio, bundled
+ * inside the APK and run offline in a WebView. Kotlin adds what only the phone can do:
+ *  - the phone's own text-to-speech in English and Arabic (for words outside the built-in bank),
+ *  - saving videos to the gallery (Movies/Nutq) and sharing them to Facebook or any app,
+ *  - picking photos and recordings from the phone.
+ */
+class MainActivity : ComponentActivity() {
+
+    private lateinit var web: WebView
+    private var tts: TextToSpeech? = null
+    @Volatile private var ttsReady = false
+    private val pendingTts = mutableListOf<Triple<String, String, String>>()
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    private val pickFile = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val data = res.data
+        val uris: Array<Uri>? = when {
+            res.resultCode != RESULT_OK || data == null -> null
+            data.clipData != null -> Array(data.clipData!!.itemCount) { data.clipData!!.getItemAt(it).uri }
+            data.data != null -> arrayOf(data.data!!)
+            else -> null
+        }
+        fileCallback?.onReceiveValue(uris)
+        fileCallback = null
+    }
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        // serve the bundled web app from https://appassets.androidplatform.net/assets/web/ so ES modules and fetch() work
+        val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", AssetHandler()).build()
+
+        web = WebView(this)
+        setContentView(web)
+        with(web.settings) {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            mediaPlaybackRequiresUserGesture = false
+            allowFileAccess = false
+            allowContentAccess = true
+            textZoom = 100
+        }
+        web.webViewClient = object : WebViewClient() {
+            override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? =
+                loader.shouldInterceptRequest(request.url)
+
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                val u = request.url
+                if (u.host == "appassets.androidplatform.net") return false
+                runCatching { startActivity(Intent(Intent.ACTION_VIEW, u)) }
+                return true
+            }
+        }
+        web.webChromeClient = object : WebChromeClient() {
+            override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = cb
+                return try { pickFile.launch(params.createIntent()); true } catch (e: Exception) { fileCallback = null; false }
+            }
+        }
+        web.addJavascriptInterface(Bridge(), "NutqAndroid")
+        if (savedInstanceState == null) web.loadUrl("https://appassets.androidplatform.net/assets/web/index.html#words")
+        else web.restoreState(savedInstanceState)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() { if (web.canGoBack()) web.goBack() else finish() }
+        })
+
+        tts = TextToSpeech(this) { status ->
+            ttsReady = status == TextToSpeech.SUCCESS
+            synchronized(pendingTts) { pendingTts.forEach { (id, text, lang) -> speakToFile(id, text, lang) }; pendingTts.clear() }
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); web.saveState(outState) }
+
+    override fun onDestroy() { tts?.shutdown(); web.destroy(); super.onDestroy() }
+
+    /** Serves assets with the right MIME types (JavaScript modules need text/javascript). */
+    private inner class AssetHandler : WebViewAssetLoader.PathHandler {
+        override fun handle(path: String): WebResourceResponse? = try {
+            val mime = when (path.substringAfterLast('.', "").lowercase()) {
+                "html" -> "text/html"; "js", "mjs" -> "text/javascript"; "css" -> "text/css"; "json" -> "application/json"
+                "mp3" -> "audio/mpeg"; "woff2" -> "font/woff2"; "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
+                "svg" -> "image/svg+xml"; "wasm" -> "application/wasm"; else -> "application/octet-stream"
+            }
+            WebResourceResponse(mime, if (mime.startsWith("text") || mime.endsWith("json")) "utf-8" else null, assets.open(path))
+        } catch (e: Exception) { null }
+    }
+
+    // ---------- text-to-speech to a WAV file, handed back to the page as base64 ----------
+    private fun speakToFile(id: String, text: String, lang: String) {
+        val engine = tts
+        if (!ttsReady || engine == null) { reply(id, ""); return }
+        val locale = if (lang == "ar") Locale("ar") else Locale.US
+        val ok = engine.setLanguage(locale)
+        if (ok == TextToSpeech.LANG_MISSING_DATA || ok == TextToSpeech.LANG_NOT_SUPPORTED) {
+            runOnUiThread {
+                Toast.makeText(this, if (lang == "ar") "ثبّت الصوت العربي من إعدادات «تحويل النص إلى كلام» في هاتفك" else "English voice is not installed", Toast.LENGTH_LONG).show()
+            }
+            reply(id, ""); return
+        }
+        engine.setSpeechRate(if (lang == "ar") 0.95f else 0.9f)
+        val out = File(cacheDir, "tts-$id.wav")
+        engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+            override fun onStart(utteranceId: String) {}
+            override fun onDone(utteranceId: String) {
+                val f = File(cacheDir, "tts-$utteranceId.wav")
+                val b64 = runCatching { Base64.encodeToString(f.readBytes(), Base64.NO_WRAP) }.getOrDefault("")
+                f.delete(); reply(utteranceId, b64)
+            }
+            @Deprecated("Deprecated in Java")
+            override fun onError(utteranceId: String) { reply(utteranceId, "") }
+            override fun onError(utteranceId: String, errorCode: Int) { reply(utteranceId, "") }
+        })
+        engine.synthesizeToFile(text, Bundle(), out, id)
+    }
+
+    private fun reply(id: String, b64: String) {
+        runOnUiThread { web.evaluateJavascript("window.__nutqTts && window.__nutqTts('$id', '$b64')", null) }
+    }
+
+    // ---------- the JavaScript bridge ----------
+    private val files = ConcurrentHashMap<String, Pair<File, FileOutputStream>>()
+    private val names = ConcurrentHashMap<String, Pair<String, String>>()
+    private val seq = AtomicInteger()
+
+    inner class Bridge {
+        @JavascriptInterface fun hasModel(): Boolean = false
+
+        @JavascriptInterface fun tts(id: String, text: String, lang: String) {
+            runOnUiThread {
+                if (ttsReady) speakToFile(id, text, lang) else synchronized(pendingTts) { pendingTts.add(Triple(id, text, lang)) }
+            }
+        }
+
+        /** Saving a video: begin → chunk (base64 pieces) → end. */
+        @JavascriptInterface fun begin(name: String, mime: String): String {
+            val id = "f" + seq.incrementAndGet()
+            val f = File(cacheDir, "out-$id")
+            files[id] = f to FileOutputStream(f)
+            names[id] = name to (if (mime.isBlank()) "video/mp4" else mime.substringBefore(';'))
+            return id
+        }
+
+        @JavascriptInterface fun chunk(id: String, b64: String) {
+            files[id]?.second?.write(Base64.decode(b64, Base64.DEFAULT))
+        }
+
+        @JavascriptInterface fun end(id: String, share: Boolean, text: String): Boolean {
+            val (file, os) = files.remove(id) ?: return false
+            val (name, mime) = names.remove(id) ?: return false
+            os.close()
+            return try {
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, name)
+                    put(MediaStore.Video.Media.MIME_TYPE, mime)
+                    put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Nutq")
+                }
+                val uri = contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+                contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
+                file.delete()
+                if (share) runOnUiThread {
+                    val send = Intent(Intent.ACTION_SEND).apply {
+                        type = mime
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        if (text.isNotBlank()) putExtra(Intent.EXTRA_TEXT, text)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    startActivity(Intent.createChooser(send, "مشاركة الفيديو"))
+                }
+                true
+            } catch (e: Exception) { false }
+        }
+    }
+}
