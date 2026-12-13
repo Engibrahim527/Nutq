@@ -3,6 +3,11 @@ package com.nutq.studio
 import android.annotation.SuppressLint
 import android.content.ContentValues
 import android.content.Intent
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.net.HttpURLConnection
+import java.net.URL
+import java.io.FileInputStream
 import android.net.Uri
 import android.os.Bundle
 import android.os.Environment
@@ -63,6 +68,7 @@ class MainActivity : ComponentActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
         // serve the bundled web app from https://appassets.androidplatform.net/assets/web/ so ES modules and fetch() work
+        dropStaleUpdate()
         val loader = WebViewAssetLoader.Builder().addPathHandler("/assets/", AssetHandler()).build()
 
         web = WebView(this)
@@ -100,6 +106,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         web.addJavascriptInterface(Bridge(), "NutqAndroid")
+        Thread { runCatching { checkUpdate() } }.start()
         if (savedInstanceState == null) web.loadUrl("https://appassets.androidplatform.net/assets/web/index.html#words")
         else web.restoreState(savedInstanceState)
 
@@ -118,6 +125,45 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() { tts?.shutdown(); web.destroy(); super.onDestroy() }
 
     /** Serves assets with the right MIME types (JavaScript modules need text/javascript). */
+    // ---------- over-the-air updates of the web app (no reinstall) ----------
+    private val raw = "https://raw.githubusercontent.com/Engibrahim527/Nutq/main/app/"
+    private fun bundledManifest() = JSONObject(assets.open("web/manifest.json").bufferedReader().use { it.readText() })
+    private fun localManifest(): JSONObject { val f = File(filesDir, "web/manifest.json"); return if (f.isFile) JSONObject(f.readText()) else bundledManifest() }
+    // a newer APK brings newer files than an old download: forget the download
+    private fun dropStaleUpdate() = runCatching {
+        val f = File(filesDir, "web/manifest.json")
+        if (f.isFile && JSONObject(f.readText()).getLong("v") < bundledManifest().getLong("v")) File(filesDir, "web").deleteRecursively()
+    }
+    private fun fetch(url: String): ByteArray {
+        val c = URL(url).openConnection() as HttpURLConnection
+        c.connectTimeout = 15000; c.readTimeout = 60000; c.useCaches = false
+        try { if (c.responseCode != 200) throw IllegalStateException("http ${c.responseCode}"); return c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
+    }
+    private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
+    private fun checkUpdate() {
+        val local = localManifest()
+        val remote = JSONObject(String(fetch(raw + "manifest.json?t=" + System.currentTimeMillis() / 60000), Charsets.UTF_8))
+        if (remote.getLong("v") <= local.getLong("v")) return
+        val rf = remote.getJSONObject("files"); val lf = local.getJSONObject("files")
+        val stage = File(filesDir, "web-stage"); stage.deleteRecursively(); stage.mkdirs()
+        val changed = ArrayList<String>()
+        for (key in rf.keys()) {
+            if (key.contains("..") || key.startsWith("/")) continue
+            val want = rf.getString(key)
+            if (lf.optString(key) == want) continue
+            val bytes = fetch(raw + key.split('/').joinToString("/") { Uri.encode(it) })
+            if (sha256(bytes) != want) throw IllegalStateException("bad file $key")
+            File(stage, key).apply { parentFile?.mkdirs(); writeBytes(bytes) }
+            changed.add(key)
+        }
+        // everything arrived and checked out: put it in place, then record the new version
+        val root = File(filesDir, "web")
+        for (key in changed) { val dst = File(root, key); dst.parentFile?.mkdirs(); dst.delete(); File(stage, key).renameTo(dst) }
+        File(root, "manifest.json").writeText(remote.toString())
+        stage.deleteRecursively()
+        runOnUiThread { web.evaluateJavascript("window.__nutqUpdated && window.__nutqUpdated(${changed.size})", null) }
+    }
+
     private inner class AssetHandler : WebViewAssetLoader.PathHandler {
         override fun handle(path: String): WebResourceResponse? = try {
             val mime = when (path.substringAfterLast('.', "").lowercase()) {
@@ -125,7 +171,10 @@ class MainActivity : ComponentActivity() {
                 "mp3" -> "audio/mpeg"; "woff2" -> "font/woff2"; "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
                 "svg" -> "image/svg+xml"; "wasm" -> "application/wasm"; else -> "application/octet-stream"
             }
-            WebResourceResponse(mime, if (mime.startsWith("text") || mime.endsWith("json")) "utf-8" else null, assets.open(path))
+            // an updated copy downloaded from GitHub wins over the one packed in the APK
+            val upd = if (path.startsWith("web/")) File(filesDir, path) else null
+            val stream = if (upd != null && upd.isFile) FileInputStream(upd) else assets.open(path)
+            WebResourceResponse(mime, if (mime.startsWith("text") || mime.endsWith("json")) "utf-8" else null, stream)
         } catch (e: Exception) { null }
     }
 

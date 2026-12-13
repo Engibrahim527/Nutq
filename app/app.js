@@ -505,6 +505,16 @@ async function boot() {
     use('downloads').then(d => downloads = d).catch(() => { });
   } else { $('#sugAI').hidden = true; $('#addAI').hidden = true; }
   if (NATIVE) document.body.classList.add('native');
+  // the Android app downloads updates in the background and tells us here
+  window.__nutqUpdated = () => {
+    if ($('#updBar')) return;
+    const b = document.createElement('div'); b.id = 'updBar';
+    b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:14px;z-index:99;background:#1D7A3A;color:#fff;border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 6px 24px rgba(0,0,0,.3);font-weight:700';
+    b.innerHTML = '<span>وصل تحديث جديد للتطبيق ✨</span><span style="display:flex;gap:8px"><button class="btn sm" id="updNow">حدّث الآن</button><button class="btn sm" id="updLater">لاحقًا</button></span>';
+    document.body.appendChild(b);
+    $('#updNow').onclick = () => location.reload();
+    $('#updLater').onclick = () => b.remove();
+  };
 }
 boot();
 }
