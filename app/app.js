@@ -24,7 +24,7 @@ if (!STYLES[S.style]) S.style = 'dict';
 if (!TOPICS[S.topic]) S.topic = 'all';
 const save = () => store.set('settings', S);
 let used = new Set(store.get('used', []));
-let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = null;
+let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = [];
 const clipCache = new Map();
 let sample = null, downloads = null, exclude = new Set();
 
@@ -177,8 +177,9 @@ $('#loadEngine').addEventListener('click', loadEngine);
 const decCtx = () => new OfflineAudioContext(1, 1, 48000);
 async function bankClip(e, kind) {
   const ref = e.a?.[`${S.voice}_${kind}`]; if (!ref) return null;
-  if (!bankBin) bankBin = fetch('data/bank.mp3').then(r => { if (!r.ok) throw new Error('bank'); return r.arrayBuffer(); });
-  const buf = await bankBin;
+  const si = ref[2] || 0;
+  if (!bankBin[si]) bankBin[si] = fetch(si ? `data/bank${si}.mp3` : 'data/bank.mp3').then(r => { if (!r.ok) throw new Error('bank'); return r.arrayBuffer(); }).catch(err => { bankBin[si] = null; throw err; });
+  const buf = await bankBin[si];
   return decCtx().decodeAudioData(buf.slice(ref[0], ref[0] + ref[1]));
 }
 function f32ToBuffer({ data, sampleRate }) { const b = new AudioBuffer({ length: data.length, sampleRate, numberOfChannels: 1 }); b.copyToChannel(data, 0); return b; }
