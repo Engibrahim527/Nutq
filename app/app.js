@@ -1,7 +1,8 @@
 import { W, H, FPS, THEMES, BOARDS, MUSIC, POS_AR, loadFonts, makePlan, drawFrame, renderMix, voiceEnvelope, encodeVideo, recordVideo, exportSupport, quizOptions } from './render.js';
 import * as tts from './tts.js';
 import { STYLE10, NEED_S, tfClaim } from './styles10.js';
-import { STYLE2, NEED2, DUO_INTRO, DUO_OUTRO, DUO_MAX, meaning1, duoVariant } from './styles2.js';
+import { STYLE2, NEED2, DUO_MAX, meaning1 } from './styles2.js';
+import { CAST, CAST_IDS } from './chars.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const store = {
@@ -22,7 +23,7 @@ const kindOf = st => STYLE10[st]?.kind || STYLE2[st]?.kind || st;
 const needOf = st => NEED_S[st] ?? NEED2[st];
 // Android app bridge (the Kotlin shell): native text-to-speech and saving to the gallery
 const NATIVE = window.NutqAndroid || null;
-const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, example: true, page: 'نُطق | Nutq' }, store.get('settings', {}));
+const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, example: true, page: 'نُطق | Nutq', duoA: 'omar', duoB: 'bolbol' }, store.get('settings', {}));
 if (S.teacher === 'auto') S.teacher = 'm';
 if (!LEVELS.some(([v]) => v === S.level)) S.level = 'C1';
 if (!STYLES[S.style]) S.style = 'dict';
@@ -31,7 +32,7 @@ const save = () => store.set('settings', S);
 let used = new Set(store.get('used', []));
 let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = [];
 const clipCache = new Map();
-let sample = null, downloads = null, exclude = new Set(), bgImg = null;
+let sample = null, downloads = null, exclude = new Set(), bgImg = null, bgVid = null;
 
 // ---------- helpers ----------
 let toastT;
@@ -150,7 +151,7 @@ function renderStyle() {
   $('#styles').innerHTML = GROUPS.map(([g, ks]) => `<h4 class="grp">${g}</h4>` + ks.map(k => { const s = STYLES[k]; return `<button class="st" data-st="${k}" aria-pressed="${S.style === k}"><span class="badge">${s.badge}</span><strong>${s.name}</strong><small>${s.desc}</small></button>`; }).join('')).join('');
   const isT = S.style === 'teacher', isQ = S.style === 'quiz', isD = S.style === 'dict', kd = kindOf(S.style);
   $('#themeH').hidden = !isQ; $('#themes').hidden = !isQ; $('#teacherOpts').hidden = !isT;
-  $('#bgClear').hidden = !bgImg;
+  $('#bgClear').hidden = !bgImg && !bgVid;
   $('#exRow').hidden = isD || kd === 'int' || kd === 'new'; $('#shot2Row').hidden = !isD; $('#guessRow').hidden = isQ || kd === 'int' || S.style === 'c_duo'; $('#duoOpts').hidden = S.style !== 'c_duo';
   $('#guessLbl').textContent = S.style === 'f_fast' ? 'بطاقة في النهاية: «اكتب جملة وتابع»' : kd === 'cine' ? 'بطاقة في النهاية: «احفظ وتابع»' : isT ? 'بطاقة في النهاية: «تابع واكتب جملة»' : 'بطاقة في النهاية: «خمّن المعنى»';
   $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) => `<button class="sw" data-th="${k}" aria-pressed="${S.theme === k}" title="${t.name}" aria-label="${t.name}" style="background:${t.bg}"><i style="background:${t.hl}"></i></button>`).join('');
@@ -163,12 +164,19 @@ $('#music').innerHTML = Object.entries(MUSIC).map(([k, m]) => `<option value="${
 for (const id of ['board', 'teacher', 'voice', 'music']) { $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
 $('#vol').value = S.vol; $('#vol').addEventListener('input', e => { S.vol = +e.target.value; save(); });
 for (const id of ['example', 'shot2', 'guess']) { $('#' + id).checked = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.checked; save(); drawStatic(); }); }
+for (const id of ['duoA', 'duoB']) { $('#' + id).innerHTML = CAST_IDS.map(k => `<option value="${k}">${CAST[k].name}</option>`).join(''); $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
 $('#bgFile').addEventListener('change', async ev => {
-  const f = ev.target.files[0]; if (!f) return;
-  try { bgImg = await createImageBitmap(f); toast('ستُستخدم صورتك خلفيةً للحوار'); } catch (err) { toast('تعذّر فتح الصورة'); }
-  ev.target.value = ''; renderStyle(); drawStatic();
+  const f = ev.target.files[0]; if (!f) return; ev.target.value = '';
+  if (f.type.startsWith('video/')) {
+    const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = URL.createObjectURL(f);
+    try { await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; setTimeout(rej, 15000); }); await seekVid(v, .5); if (bgVid) URL.revokeObjectURL(bgVid.src); bgVid = v; bgImg = null; toast('سيُستخدم الفيديو خلفيةً للشخصيات'); }
+    catch (err) { toast('تعذّر فتح الفيديو، جرّب فيديو MP4'); }
+  } else {
+    try { bgImg = await createImageBitmap(f); bgVid = null; toast('ستُستخدم صورتك خلفيةً للحوار'); } catch (err) { toast('تعذّر فتح الصورة'); }
+  }
+  renderStyle(); drawStatic();
 });
-$('#bgClear').addEventListener('click', () => { bgImg = null; renderStyle(); drawStatic(); });
+$('#bgClear').addEventListener('click', () => { bgImg = null; bgVid = null; renderStyle(); drawStatic(); });
 $('#page').value = S.page; $('#page').addEventListener('input', e => { S.page = e.target.value.trim() || 'نُطق'; save(); drawStatic(); });
 
 async function engineUI() {
@@ -224,25 +232,38 @@ async function enLine(text, ref) {
   const n = await nativeSynth(text, 'en'); if (n) return n;
   throw { code: 'engine' };
 }
+// move the background video to time t (looping) and wait until that frame is ready
+function seekVid(v, t) {
+  const d = v.duration || 1, tt = t % d; if (Math.abs(v.currentTime - tt) < .004) return Promise.resolve();
+  return new Promise(res => { let done = false; const fin = () => { if (done) return; done = true; v.removeEventListener('seeked', fin); res(); }; v.addEventListener('seeked', fin); v.currentTime = tt; setTimeout(fin, 2000); });
+}
+// play a clip faster/slower (pitch moves with it) to give each cartoon character its own voice
+async function rateBuf(buf, r) {
+  if (!buf || Math.abs(r - 1) < .01) return buf;
+  const ac = new OfflineAudioContext(1, Math.ceil(buf.length / r), buf.sampleRate), src = ac.createBufferSource();
+  src.buffer = buf; src.playbackRate.value = r; src.connect(ac.destination); src.start(); return ac.startRendering();
+}
 async function duoClips(e) {
-  const list = e.list, v = duoVariant(list), out = {};
-  const k = ['duo', ...list.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
-  out.iq = await duoLine('iq', v) || await enLine(DUO_INTRO[v][0]);
-  out.ia = await duoLine('ia', v) || await nativeSynth(DUO_INTRO[v][1], 'ar');
+  const list = e.list, out = {}, A = CAST[S.duoA] || CAST.omar, B = CAST[S.duoB] || CAST.bolbol;
+  const k = ['duo', S.duoA, S.duoB, ...list.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
+  out.ma = await rateBuf(await duoLine('ma', 0) || await nativeSynth('ما معنى كلمة', 'ar'), A.rate);
+  const enRate = (1 + A.rate) / 2;
   for (let i = 0; i < list.length; i++) {
-    const x = list[i], b = bankOf(x);
-    out['q' + i] = await enLine(`What does ${x.w} mean?`, b && b.w === x.w ? b.a?.am_michael_q : null);
-    out['a' + i] = await arClip(x);
+    const x = list[i], b = bankOf(x), ref = b && b.w === x.w ? b.a?.[`${A.en}_w`] : null;
+    let w = x.userW ? await decCtx().decodeAudioData(await x.userW.arrayBuffer()) : ref ? await partClip(ref) : null;
+    if (!w && tts.ready()) w = f32ToBuffer(await tts.synth(x.w + '.', A.en, .85));
+    if (!w) w = await nativeSynth(x.w, 'en');
+    if (!w) throw { code: 'engine' };
+    out['q' + i] = await rateBuf(w, enRate);
+    out['a' + i] = await rateBuf(await arClip(x), B.rate);
   }
-  out.oq = await duoLine('oq', v) || await enLine(DUO_OUTRO[v][0]);
-  out.oa = await duoLine('oa', v) || await nativeSynth(DUO_OUTRO[v][1], 'ar');
   for (const key of Object.keys(out)) if (!out[key]) delete out[key];
   clipCache.set(k, out); return out;
 }
 async function getClips(e) {
   if (S.style === 'c_duo') return duoClips(e);
   const ns = needOf(S.style), needS = !!e.ex && (ns === 'always' || (ns !== 'no' && S.example && S.style !== 'dict'));
-  const k = [S.voice, e.w, e.ex, e.ar, e.userW?.name, e.userS?.name, needS, S.style === 'f_fast'].join('|');
+  const k = [S.voice, e.w, e.ex, e.ar, e.userW?.name, e.userS?.name, needS, S.style !== 'dict'].join('|');
   if (clipCache.has(k)) return clipCache.get(k);
   const out = {};
   out.w = e.userW ? await decCtx().decodeAudioData(await e.userW.arrayBuffer()) : await bankClip(e, 'w');
@@ -257,13 +278,13 @@ async function getClips(e) {
     }
     if (!out.w || (needS && !out.s)) throw { code: 'engine' };
   }
-  if (S.style === 'f_fast') { const a = await arClip(e); if (a) out.a = a; }
+  if (S.style !== 'dict') { const a = await arClip(e); if (a) out.a = a; }
   clipCache.set(k, out);
   return out;
 }
 function optsFor(e) {
   const g = tts.VOICES[S.voice]?.g || 'f';
-  return { bgImg, theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), tf: tfClaim(e, bank.length ? bank : sel), filler: filler(e) };
+  return { bgImg, bgVid, duoA: S.duoA, duoB: S.duoB, theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), tf: tfClaim(e, bank.length ? bank : sel), filler: filler(e) };
 }
 // neighbouring headwords for the dictionary page, in alphabetical order around the word
 function filler(e) {
@@ -290,7 +311,7 @@ function drawStatic() {
   const d = cached ? { w: cached[1].w?.duration, s: cached[1].s?.duration } : { w: 1, s: 2.8 };
   const o = optsFor(e), p = makePlan(S.style, e, d, o);
   const kd = kindOf(S.style);
-  const t = S.style === 'c_duo' ? p.caps[1].arAt + .4 : S.style === 'f_fast' ? 1.0 : kd === 'cine' ? p.tMean + .9 : S.style === 'i_use' ? (p.tEx != null ? p.tEx + 1 : p.tPron + 1) : kd === 'int' ? p.tReveal + (S.style === 'i_blank' ? 1.2 : 1.6) : S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
+  const t = S.style === 'c_duo' ? p.caps[0].arAt + .4 : S.style === 'f_fast' ? 1.0 : kd === 'cine' ? p.tMean + .9 : S.style === 'i_use' ? (p.tEx != null ? p.tEx + 1 : p.tPron + 1) : kd === 'int' ? p.tReveal + (S.style === 'i_blank' ? 1.2 : 1.6) : S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
   drawFrame(ctx, t, e, p, o, null);
   $('#curLabel').innerHTML = sel.length ? `الكلمة ${cur + 1} من ${sel.length}: <span>${esc(e.w)}</span>` : 'معاينة بكلمة مثال';
   $('#prev').disabled = cur <= 0; $('#next').disabled = cur >= sel.length - 1;
@@ -389,12 +410,14 @@ async function produce(e) {
   const r = await prepare(e, msg);
   msg('رسم وترميز الفيديو…');
   const draw = (c, t) => drawFrame(c, t, e, r.p, r.o, r.env);
+  const rec = async () => { const v = S.style === 'c_duo' ? bgVid : null; if (v) { v.loop = true; v.currentTime = 0; await v.play().catch(() => { }); } try { return await recordVideo(cv, draw, r.mix, r.p.total, onP); } finally { v?.pause(); } };
+  const drawSeek = bgVid && S.style === 'c_duo' ? async (c, t) => { await seekVid(bgVid, t); draw(c, t); } : draw;
   const onP = f => bar.style.width = (f * 100).toFixed(1) + '%';
   let out;
   if (exportSupport()) {
-    try { out = await encodeVideo(cv, draw, r.mix, r.p.total, onP, abort?.signal); }
-    catch (err) { if (err?.message === 'cancelled') throw err; if (err?.message !== 'no-codec') console.warn(err); msg('طريقة بديلة (وقت حقيقي)…'); out = await recordVideo(cv, draw, r.mix, r.p.total, onP); }
-  } else { msg('تسجيل الفيديو (وقت حقيقي)…'); out = await recordVideo(cv, draw, r.mix, r.p.total, onP); }
+    try { out = await encodeVideo(cv, drawSeek, r.mix, r.p.total, onP, abort?.signal); }
+    catch (err) { if (err?.message === 'cancelled') throw err; if (err?.message !== 'no-codec') console.warn(err); msg('طريقة بديلة (وقت حقيقي)…'); out = await rec(); }
+  } else { msg('تسجيل الفيديو (وقت حقيقي)…'); out = await rec(); }
   (e.duo ? e.list : [e]).forEach(x => used.add(keyOf(x))); store.set('used', [...used]);
   addResult(e, out, r.p.total);
   msg(`جاهز ✓ (${out.size}، ${(out.blob.size / 1048576).toFixed(1)} ميجابايت)`);

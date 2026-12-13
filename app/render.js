@@ -171,7 +171,42 @@ function wordBox(ctx, th, word, cx, cy, t, at, qAt, qOutAt) {
 
 // ---------- plans ----------
 // clips: {w: seconds, s: seconds}. Returns {total, voice:[{k,at}], sfx:[{k,at,d}], ...times}
+export const MIN_LEN = 15, COUNT = 5;
+// push every time in the plan that is after `at` later by d seconds (the scene holds in between)
+export function stretch(p, at, d) {
+  const sh = x => x > at ? x + d : x;
+  for (const k in p) {
+    if (k === 'cut' || k === 'style' || k === 'v' || k === 'n') continue;
+    const v = p[k];
+    if (typeof v === 'number') p[k] = sh(v);
+    else if (Array.isArray(v)) v.forEach((x, i) => { if (typeof x === 'number') v[i] = sh(x); else if (x && typeof x === 'object') for (const kk of ['at', 'end', 'arAt']) if (typeof x[kk] === 'number') x[kk] = sh(x[kk]); });
+  }
+}
+// when the Arabic meaning appears on screen, per style
+const MEAN_AT = { quiz: 'tReveal', teacher: 'tMean', m_macro: 'tMean', m_cyber: 'tMean', m_slate: 'tMean', m_gold: 'tMean', m_desk: 'tMean', m_manu: 'tMean', i_guess: 'tCard', i_blank: 'tCard', i_tf: 'tReveal', i_use: 'tPron' };
+const voiceEnd = (p, clips, from) => { let at = from; for (const v of p.voice) { const d = clips[v.k] || 0; if (v.at <= at && v.at + d > at - .15) at = v.at + d + .2; } return at; };
 export function makePlan(style, entry, clips, o) {
+  const p = basePlan(style, entry, clips, o);
+  if (style === 'c_duo') return p;
+  // speak the Arabic meaning as it appears
+  const mk = MEAN_AT[style];
+  if (clips.a && mk && p[mk] != null) { const at = voiceEnd(p, clips, p[mk] + .3); stretch(p, at - .01, clips.a + .45); p.voice.push({ k: 'a', at }); p.tArEnd = at + clips.a + .2; }
+  // never shorter than MIN_LEN: half the extra time lingers on the meaning, the rest on the closing card
+  if (p.total < MIN_LEN) {
+    const d = MIN_LEN - p.total, hold = p.tArEnd ?? (style === 'f_fast' ? p.tMean + 1 : null);
+    if (hold != null && hold < p.total - .5) { stretch(p, hold, d / 2); stretch(p, p.total - .6, d - d / 2); }
+    else spreadPad(p, clips, d);
+    p.total = Math.max(p.total, MIN_LEN);
+  }
+  return p;
+}
+// no meaning on screen (the guessing styles): longer thinking pauses after each spoken line
+function spreadPad(p, clips, d) {
+  const ends = [...new Set(p.voice.map(v => +(v.at + (clips[v.k] || 1) + .05).toFixed(3)))].filter(x => x < p.total - .3).sort((a, b) => b - a);
+  const pts = [p.total - .6, ...ends], each = d / pts.length;
+  pts.forEach(x => stretch(p, x, each));
+}
+function basePlan(style, entry, clips, o) {
   if (STYLE10[style]) return makePlan10(style, entry, clips, o);
   if (STYLE2[style]) return makePlan2(style, entry, clips, o);
   const w = clips.w || 1, s = clips.s || 3, ex = o.example !== false && entry.ex && style !== 'dict';
@@ -181,8 +216,8 @@ export function makePlan(style, entry, clips, o) {
     p.tQ = 1.0 + w; p.tOpt = p.tQ + .3;
     [0, 1, 2].forEach(i => p.sfx.push({ k: 'pop', at: p.tOpt + i * .25 }));
     p.tCount = p.tOpt + 1.0;
-    [0, 1, 2].forEach(i => p.sfx.push({ k: 'tick', at: p.tCount + i }));
-    p.tReveal = p.tCount + 3; p.sfx.push({ k: 'ding', at: p.tReveal });
+    for (let i = 0; i < COUNT; i++) p.sfx.push({ k: 'tick', at: p.tCount + i });
+    p.tReveal = p.tCount + COUNT; p.sfx.push({ k: 'ding', at: p.tReveal });
     p.voice.push({ k: 'w', at: p.tReveal + .25 });
     let t = p.tReveal + .25 + w + .5;
     if (ex) { p.tEx = t; p.sfx.push({ k: 'whoosh', at: t - .15 }); p.voice.push({ k: 's', at: t + .4 }); t += .4 + s + .6; }
@@ -358,10 +393,10 @@ function drawQuiz(ctx, t, e, p, o, lvl) {
   // countdown
   const ca = prog(t, p.tCount - .2, .3), cg = 1 - prog(t, p.tReveal, .3);
   if (ca > 0 && cg > 0) {
-    const left = clamp(p.tReveal - t, 0, 3), n = Math.ceil(left);
+    const cd = p.tReveal - p.tCount, left = clamp(p.tReveal - t, 0, cd), n = Math.ceil(left);
     ctx.save(); ctx.globalAlpha = ca * cg; ctx.translate(W / 2, 1400);
     ctx.strokeStyle = th.ink === '#FFFFFF' ? 'rgba(255,255,255,.18)' : 'rgba(0,0,0,.1)'; ctx.lineWidth = 18; ctx.beginPath(); ctx.arc(0, 0, 95, 0, 7); ctx.stroke();
-    ctx.strokeStyle = th.hl; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(0, 0, 95, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (left / 3)); ctx.stroke();
+    ctx.strokeStyle = th.hl; ctx.lineCap = 'round'; ctx.beginPath(); ctx.arc(0, 0, 95, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * (left / cd)); ctx.stroke();
     const pulse = 1 + .15 * (1 - (left % 1 || 1));
     ctx.scale(pulse, pulse); enText(ctx, String(n || 1), 0, 6, 800, 100, F.en, th.ink); ctx.restore();
     ctx.save(); ctx.globalAlpha = ca * cg; arText(ctx, 'اكتب إجابتك في التعليقات قبل الحل', W / 2, 1560, 700, 42, F.ar, th.sub, 900); ctx.restore();
@@ -661,7 +696,7 @@ export async function encodeVideo(canvas, draw, mixBuf, total, onProgress, signa
   for (let f = 0; f < frames; f++) {
     if (signal?.aborted) throw new Error('cancelled');
     if (err) throw err;
-    draw(ctx, f / FPS);
+    await draw(ctx, f / FPS);
     if (sctx) sctx.drawImage(canvas, 0, 0, w, h);
     const vf = new VideoFrame(src, { timestamp: Math.round(f * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
     ve.encode(vf, { keyFrame: f % (FPS * 2) === 0 }); vf.close();

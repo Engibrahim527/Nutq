@@ -90,7 +90,13 @@ class MainActivity : ComponentActivity() {
             override fun onShowFileChooser(view: WebView, cb: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
                 fileCallback?.onReceiveValue(null)
                 fileCallback = cb
-                return try { pickFile.launch(params.createIntent()); true } catch (e: Exception) { fileCallback = null; false }
+                val types = params.acceptTypes.flatMap { it.split(',') }.map { it.trim() }.filter { it.isNotEmpty() }.toTypedArray()
+                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = if (types.size == 1) types[0] else "*/*"
+                    if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types)
+                }
+                return try { pickFile.launch(intent); true } catch (e: Exception) { fileCallback = null; false }
             }
         }
         web.addJavascriptInterface(Bridge(), "NutqAndroid")

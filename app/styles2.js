@@ -1,11 +1,12 @@
 // Nutq Studio — two more Reel styles:
 //  f_fast : fast cuts through article snippets in a wide band, swirl shots, pronunciation & meaning subtitles, gradient end card
 //  c_duo  : cartoon dialogue — Sami (asks in English) and Bolbol the parrot (answers in Arabic), several words per video
-import { W, H, F, clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, targetSpans, drawQ } from './render.js';
+import { MIN_LEN, W, H, F, clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, targetSpans, drawQ } from './render.js';
+import { CAST } from './chars.js';
 
 export const STYLE2 = {
   f_fast: { name: 'السريع', badge: 'جديد', kind: 'new', desc: 'شريط عريض وسط الشاشة، قطعات سريعة جدًا بين أسطر مقالات والكلمة مظللة بالأصفر مع علامة استفهام حمراء، دوامات، والنطق والمعنى مكتوبان، ثم الكلمة بألوان متدرجة على الأسود.' },
-  c_duo: { name: 'حوار كرتوني', badge: 'جديد', kind: 'new', desc: 'سامي يسأل بالإنجليزي «شنو معنى الكلمة؟» والببغاء بلبل يجاوب بالعربي، مع بداية ونهاية للحوار. فيديو واحد يجمع كلماتك المختارة (حتى 8 كلمات).' },
+  c_duo: { name: 'حوار كرتوني', badge: 'جديد', kind: 'new', desc: 'شخصيتان كرتونيتان تختارهما: الأولى تسأل «ما معنى كلمة …؟» وتقول الكلمات بالإنجليزي، والثانية تفكّر ثم تجاوب بالعربي، على خلفية فيديو أو صورة من هاتفك، وفي النهاية مراجعة لكل الكلمات.' },
 };
 export const NEED2 = { f_fast: 'no', c_duo: 'no' };
 // the fixed dialogue lines; the audio for them is pre-rendered (same order)
@@ -26,11 +27,14 @@ export function makePlan2(style, e, d, o) {
 }
 function planFast(e, d, o) {
   const w = d.w || 1, a = d.a, p = { style: 'f_fast', voice: [], sfx: [] };
-  p.cut = .42; p.swirls = [2.35, 4.85]; p.tEnd = 6.7;
+  // rounds of cuts (each ~2.5s, word spoken once per round) until the reel reaches ~15s
+  const tail = .2 + w + .25 + (a ? a + .3 : 0) + (o.guess ? 2.0 : .9);
+  let R = 3; while (2.5 * R - .8 + tail < 15 && R < 6) R++;
+  p.cut = .42; p.swirls = []; for (let k = 0; k < R - 1; k++) p.swirls.push(2.35 + 2.5 * k); p.tEnd = 2.5 * R - .8;
   p.cuts = []; for (let c = p.cut; c < p.tEnd - .1; c += p.cut) { if (p.swirls.some(s => c > s - .05 && c < s + .5)) continue; p.cuts.push(c); p.sfx.push({ k: 'tick', at: c }); }
   p.swirls.forEach(s => p.sfx.push({ k: 'whoosh', at: s - .05 }, { k: 'whoosh', at: s + .45 }));
   p.sfx.push({ k: 'pop', at: .35 });
-  p.voice.push({ k: 'w', at: .45 }, { k: 'w', at: 2.95 }, { k: 'w', at: 5.35 });
+  p.voice.push({ k: 'w', at: .45 }); p.swirls.forEach(sw => p.voice.push({ k: 'w', at: sw + .6 }));
   p.sfx.push({ k: 'boom', at: p.tEnd - .05 }, { k: 'shimmer', at: p.tEnd + .45 });
   p.voice.push({ k: 'w', at: p.tEnd + .2 });
   let t = p.tEnd + .2 + w + .25;
@@ -41,22 +45,22 @@ function planFast(e, d, o) {
   return p;
 }
 function planDuo(e, d, o) {
-  const list = (e.list || [e]).slice(0, DUO_MAX), v = duoVariant(list);
-  const p = { style: 'c_duo', voice: [], sfx: [], segs: [], caps: [], v, n: list.length };
-  let t = .35;
+  // like the page's Q&A reels: A asks «ما معنى كلمة …؟» then says each English word, B thinks for a moment and answers in Arabic
+  const list = (e.list || [e]).slice(0, DUO_MAX);
+  const p = { style: 'c_duo', voice: [], sfx: [], segs: [], caps: [], thinks: [], n: list.length };
+  p.sfx.push({ k: 'pop', at: .25 }, { k: 'rise', at: .3 });
+  let t = 1.3;
   const say = (who, k, est) => { const dur = d[k] || est; if (d[k]) p.voice.push({ k, at: t }); p.segs.push({ who, at: t, end: t + dur, k }); t += dur; };
-  // intro
-  let cap = { at: t, en: DUO_INTRO[v][0] }; p.caps.push(cap); p.sfx.push({ k: 'pop', at: t - .05 });
-  say('A', 'iq', 2.0); t += .2; cap.arAt = t; cap.ar = DUO_INTRO[v][1]; say('B', 'ia', 1.5); t += .45;
   list.forEach((x, i) => {
-    cap = { at: t, word: x.w, i }; p.caps.push(cap); p.sfx.push({ k: 'whoosh', at: t - .08 });
-    say('A', 'q' + i, 1.6); t += .18;
+    const cap = { at: t, word: x.w, i, ask: i === 0 }; p.caps.push(cap); p.sfx.push({ k: 'whoosh', at: t - .1 });
+    if (i === 0) { say('A', 'ma', 1.0); t += .1; }
+    cap.wAt = t; say('A', 'q' + i, .9);
+    p.thinks.push({ at: t + .1, end: t + 1.35 }); t += 1.45;
     cap.arAt = t; cap.ar = meaning1(x.ar); p.sfx.push({ k: 'pop', at: t });
-    say('B', 'a' + i, 1.4); t += .55;
+    say('B', 'a' + i, 1.3); t += 1.15;
   });
-  cap = { at: t, en: DUO_OUTRO[v][0] }; p.caps.push(cap); p.sfx.push({ k: 'whoosh', at: t - .08 });
-  say('A', 'oq', 1.4); t += .2; cap.arAt = t; cap.ar = DUO_OUTRO[v][1]; p.sfx.push({ k: 'rise', at: t }); say('B', 'oa', 2.0);
-  p.total = t + 1.1;
+  p.tEnd = t - .5; p.sfx.push({ k: 'rise', at: p.tEnd });
+  p.total = Math.max(t + 2.8, MIN_LEN);
   return p;
 }
 
@@ -114,7 +118,7 @@ function drawFast(ctx, t, e, p, o) {
     const sw = p.swirls.find(s => t >= s && t < s + .5);
     if (sw != null) swirl(g, t, (t - sw) / .5);
     else {
-      const ci = p.cuts.filter(c => t >= c).length, shot = ci + (t > p.swirls[0] ? 1 : 0) + (t > p.swirls[1] ? 1 : 0);
+      const ci = p.cuts.filter(c => t >= c).length, shot = ci + p.swirls.filter(s => t > s).length;
       const pg = cached('fast|' + e.w + '|' + e.ex + '|' + (shot % 9), () => fastPage(e, shot % 9));
       const k = t - (ci ? p.cuts[ci - 1] : 0), s = 1.05 + rnd(shot) * .3 + k * .25, r = (rnd(shot + 2) - .5) * .06;
       g.fillStyle = '#ddd'; g.fillRect(0, 0, W, BAND_H);
@@ -176,7 +180,14 @@ function endFast(ctx, t, e, p, o) {
 // ================= cartoon dialogue =================
 let SKY = null;
 function scene(ctx, t, o) {
-  if (o.bgImg) {
+  const vid = o.bgVid && o.bgVid.readyState >= 2 ? o.bgVid : null;
+  if (vid || o.bgImg) {
+    const im = vid || o.bgImg, iw = vid ? vid.videoWidth : im.width, ih = vid ? vid.videoHeight : im.height, s = Math.max(W / iw, H / ih) * (vid ? 1 : 1.05 + t * .004);
+    ctx.drawImage(im, W / 2 - iw * s / 2, H / 2 - ih * s / 2, iw * s, ih * s);
+    const sh = ctx.createLinearGradient(0, 0, 0, 600); sh.addColorStop(0, 'rgba(0,0,0,.35)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = sh; ctx.fillRect(0, 0, W, 600);
+    return;
+  }
+  if (false) {
     const im = o.bgImg, s = Math.max(W / im.width, H / im.height) * (1.05 + t * .004);
     ctx.drawImage(im, W / 2 - im.width * s / 2, H / 2 - im.height * s / 2, im.width * s, im.height * s);
     const sh = ctx.createLinearGradient(0, 0, 0, 600); sh.addColorStop(0, 'rgba(0,0,0,.35)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = sh; ctx.fillRect(0, 0, W, 600);
@@ -228,125 +239,79 @@ function palm(ctx, x, y, s, t) {
   }
   ctx.restore();
 }
-const INK = '#1E1E24';
-function sami(ctx, x, y, t, talk, look, gest, blink) {
-  ctx.save(); ctx.translate(x, y + Math.sin(t * 2.2) * 4);
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = 7;
-  ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(0, 8, 150, 24, 0, 0, 7); ctx.fill();
-  // legs & shoes
-  ctx.fillStyle = '#2F3E68'; [-48, 48].forEach(dx => { rr(ctx, dx - 26, -270, 52, 262, 22); ctx.fill(); ctx.stroke(); });
-  ctx.fillStyle = '#F4F4F4'; [-56, 56].forEach(dx => { ctx.beginPath(); ctx.ellipse(dx, -8, 46, 22, 0, 0, 7); ctx.fill(); ctx.stroke(); });
-  // left arm (hanging)
-  ctx.strokeStyle = INK; ctx.lineWidth = 46; ctx.beginPath(); ctx.moveTo(-118, -520); ctx.quadraticCurveTo(-160, -430, -150, -330); ctx.stroke();
-  ctx.strokeStyle = '#F26B3A'; ctx.lineWidth = 32; ctx.stroke();
-  // hoodie
-  ctx.lineWidth = 7; ctx.strokeStyle = INK; ctx.fillStyle = '#F26B3A'; rr(ctx, -135, -575, 270, 330, 70); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#E0552A'; rr(ctx, -80, -385, 160, 80, 26); ctx.fill(); ctx.stroke();
-  ctx.strokeStyle = '#FFFFFF'; ctx.lineWidth = 6; [-22, 22].forEach(dx => { ctx.beginPath(); ctx.moveTo(dx, -560); ctx.lineTo(dx + dx * .2, -470); ctx.stroke(); });
-  // right arm: rests, or rises with an open palm while asking
-  const g = eInOut(clamp(gest)), hx = 150 + 80 * g, hy = -330 - 250 * g + Math.sin(t * 6) * 8 * g;
-  ctx.strokeStyle = INK; ctx.lineWidth = 46; ctx.beginPath(); ctx.moveTo(118, -520); ctx.quadraticCurveTo(170 + 40 * g, -440 - 60 * g, hx, hy); ctx.stroke();
-  ctx.strokeStyle = '#F26B3A'; ctx.lineWidth = 32; ctx.stroke();
-  ctx.lineWidth = 7; ctx.strokeStyle = INK; ctx.fillStyle = '#F5C59A';
-  [[-150, -330], [hx, hy]].forEach(([px, py]) => { ctx.beginPath(); ctx.arc(px, py, 27, 0, 7); ctx.fill(); ctx.stroke(); });
-  // head
-  const tilt = Math.sin(t * 1.3) * .03 + (talk > .05 ? Math.sin(t * 9) * .025 : 0);
-  ctx.save(); ctx.translate(0, -700); ctx.rotate(tilt);
-  ctx.fillStyle = '#F5C59A'; [-138, 138].forEach(dx => { ctx.beginPath(); ctx.arc(dx, 10, 28, 0, 7); ctx.fill(); ctx.stroke(); });
-  ctx.beginPath(); ctx.arc(0, 0, 140, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#3B2416'; ctx.beginPath(); ctx.moveTo(-136, -20); ctx.quadraticCurveTo(-140, -150, 0, -146); ctx.quadraticCurveTo(140, -150, 136, -20);
-  ctx.quadraticCurveTo(90, -95, 40, -80); ctx.lineTo(20, -120); ctx.lineTo(0, -82); ctx.lineTo(-30, -118); ctx.lineTo(-50, -80); ctx.quadraticCurveTo(-100, -90, -136, -20); ctx.fill();
-  const lx = look * 10, br = 8 + 14 * g;
-  ctx.lineWidth = 8; ctx.strokeStyle = '#3B2416'; [-50, 50].forEach(dx => { ctx.beginPath(); ctx.moveTo(dx - 26, -58 - br + (dx < 0 ? 4 : 0)); ctx.lineTo(dx + 26, -62 - br); ctx.stroke(); });
-  ctx.strokeStyle = INK; ctx.lineWidth = 5;
-  [-50, 50].forEach(dx => {
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.ellipse(dx, -8, 30, 36 * (1 - blink * .9), 0, 0, 7); ctx.fill(); ctx.stroke();
-    if (blink < .6) { ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(dx + lx, -4, 14, 0, 7); ctx.fill(); ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(dx + lx + 5, -10, 4, 0, 7); ctx.fill(); }
-  });
-  ctx.fillStyle = 'rgba(255,120,120,.35)'; [-88, 88].forEach(dx => { ctx.beginPath(); ctx.ellipse(dx, 48, 22, 13, 0, 0, 7); ctx.fill(); });
-  const m = clamp(talk);
-  if (m > .05) { ctx.fillStyle = '#7A1F2B'; ctx.beginPath(); ctx.ellipse(lx * .6, 74, 26 + 10 * m, 8 + 30 * m, 0, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#E8656F'; ctx.beginPath(); ctx.ellipse(lx * .6, 74 + 18 * m, 16 + 6 * m, 6 + 8 * m, 0, 0, 7); ctx.fill(); }
-  else { ctx.lineWidth = 7; ctx.beginPath(); ctx.arc(lx * .6, 52, 34, .25 * Math.PI, .75 * Math.PI); ctx.stroke(); }
-  ctx.restore(); ctx.restore();
-}
-function bolbol(ctx, x, y, t, talk, look, blink) {
-  const hop = Math.abs(Math.sin(t * 2.6)) * 6;
-  ctx.save(); ctx.translate(x, y - hop);
-  ctx.lineJoin = 'round'; ctx.lineCap = 'round'; ctx.strokeStyle = INK; ctx.lineWidth = 7;
-  ctx.fillStyle = 'rgba(0,0,0,.22)'; ctx.beginPath(); ctx.ellipse(0, 8 + hop, 140, 22, 0, 0, 7); ctx.fill();
-  // tail
-  [['#1F6FD1', -.25], ['#2A9D44', 0], ['#E23A3A', .25]].forEach(([c, a]) => { ctx.save(); ctx.translate(20, -170); ctx.rotate(a + .35 + Math.sin(t * 2) * .04); ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(40, 120, 34, 130, -.2, 0, 7); ctx.fill(); ctx.stroke(); ctx.restore(); });
-  // legs
-  ctx.strokeStyle = '#E08A2E'; ctx.lineWidth = 14; [-40, 40].forEach(dx => { ctx.beginPath(); ctx.moveTo(dx, -140); ctx.lineTo(dx, -14); ctx.stroke(); [-24, 0, 24].forEach(tx => { ctx.beginPath(); ctx.moveTo(dx, -14); ctx.lineTo(dx + tx, 0); ctx.stroke(); }); });
-  ctx.strokeStyle = INK; ctx.lineWidth = 7;
-  // body & belly
-  ctx.fillStyle = '#2DB84D'; ctx.beginPath(); ctx.ellipse(0, -340, 150, 215, 0, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#FFD93B'; ctx.beginPath(); ctx.ellipse(0, -300, 96, 150, 0, 0, 7); ctx.fill();
-  ctx.strokeStyle = 'rgba(200,150,0,.5)'; ctx.lineWidth = 4; for (let k = 0; k < 4; k++) { ctx.beginPath(); ctx.arc(0, -380 + k * 50, 40, .2 * Math.PI, .8 * Math.PI); ctx.stroke(); }
-  ctx.strokeStyle = INK; ctx.lineWidth = 7;
-  // wings flap while talking
-  const fl = clamp(talk) * Math.sin(t * 18) * .25 + Math.sin(t * 2) * .03;
-  [-1, 1].forEach(sd => { ctx.save(); ctx.translate(sd * 135, -420); ctx.rotate(sd * (.25 + fl + (talk > .05 ? .15 : 0))); ctx.fillStyle = '#1F8E3A'; ctx.beginPath(); ctx.ellipse(sd * 10, 110, 58, 150, 0, 0, 7); ctx.fill(); ctx.stroke(); ctx.fillStyle = '#1F6FD1'; ctx.beginPath(); ctx.ellipse(sd * 12, 200, 40, 60, 0, 0, 7); ctx.fill(); ctx.restore(); });
-  // head
-  const tilt = Math.sin(t * 1.6) * .05 + (talk > .05 ? Math.sin(t * 11) * .03 : 0);
-  ctx.save(); ctx.translate(0, -620); ctx.rotate(tilt);
-  ['#E23A3A', '#FF8A1F', '#E23A3A'].forEach((c, k) => { ctx.save(); ctx.rotate((k - 1) * .35 + Math.sin(t * 3 + k) * .05); ctx.fillStyle = c; ctx.beginPath(); ctx.ellipse(0, -150, 26, 64, 0, 0, 7); ctx.fill(); ctx.stroke(); ctx.restore(); });
-  ctx.fillStyle = '#2DB84D'; ctx.beginPath(); ctx.arc(0, 0, 130, 0, 7); ctx.fill(); ctx.stroke();
-  ctx.fillStyle = '#F2F7EC'; ctx.beginPath(); ctx.ellipse(-48, -6, 52, 60, 0, 0, 7); ctx.fill(); ctx.beginPath(); ctx.ellipse(48, -6, 52, 60, 0, 0, 7); ctx.fill();
-  const lx = look * 10;
-  ctx.lineWidth = 5;
-  [-48, 48].forEach(dx => {
-    ctx.fillStyle = '#FFFFFF'; ctx.beginPath(); ctx.ellipse(dx, -12, 32, 38 * (1 - blink * .9), 0, 0, 7); ctx.fill(); ctx.stroke();
-    if (blink < .6) { ctx.fillStyle = INK; ctx.beginPath(); ctx.arc(dx + lx, -8, 16, 0, 7); ctx.fill(); ctx.fillStyle = '#FFF'; ctx.beginPath(); ctx.arc(dx + lx + 6, -15, 5, 0, 7); ctx.fill(); }
-  });
-  // beak: the lower jaw opens with the voice
-  const m = clamp(talk); ctx.lineWidth = 6;
-  ctx.save(); ctx.translate(lx * .5, 48); ctx.rotate(m * .55);
-  ctx.fillStyle = '#5A2A10'; ctx.beginPath(); ctx.moveTo(-30, 0); ctx.quadraticCurveTo(0, 60, 26, 6); ctx.closePath(); ctx.fill();
-  ctx.fillStyle = '#E07A12'; ctx.beginPath(); ctx.moveTo(-30, 4); ctx.quadraticCurveTo(-4, 52, 28, 10); ctx.quadraticCurveTo(0, 24, -30, 4); ctx.fill(); ctx.stroke(); ctx.restore();
-  ctx.fillStyle = '#FF9A2E'; ctx.beginPath(); ctx.moveTo(-40 + lx * .5, 30); ctx.quadraticCurveTo(lx * .5, 12, 40 + lx * .5, 30); ctx.quadraticCurveTo(30 + lx * .5, 92, -4 + lx * .5, 104); ctx.quadraticCurveTo(-10 + lx * .5, 70, -40 + lx * .5, 30); ctx.fill(); ctx.stroke();
-  ctx.restore(); ctx.restore();
-}
 function outlinedEn(ctx, text, x, y, size, fill, stroke, maxW = 980) {
   ctx.save(); ctx.direction = 'ltr'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; font(ctx, 800, size, F.en);
   ctx.lineJoin = 'round'; ctx.strokeStyle = stroke; ctx.lineWidth = size * .2; ctx.strokeText(text, x, y, maxW); ctx.fillStyle = fill; ctx.fillText(text, x, y, maxW); ctx.restore();
 }
+function bubble(ctx, x, y, t, a) {
+  if (a <= 0) return;
+  ctx.save(); ctx.translate(x, y); const sc = Math.max(.01, eBack(clamp(a))); ctx.scale(sc, sc);
+  ctx.fillStyle = '#FFFFFF'; ctx.strokeStyle = '#2A2233'; ctx.lineWidth = 6;
+  [[-70, 95, 14], [-45, 60, 22]].forEach(([bx, by, r]) => { ctx.beginPath(); ctx.arc(bx, by, r, 0, 7); ctx.fill(); ctx.stroke(); });
+  const c = new Path2D(); [[-60, 0, 50], [0, -28, 62], [62, -4, 52], [30, 30, 46], [-30, 30, 44]].forEach(([cx, cy, r]) => { c.moveTo(cx + r, cy); c.arc(cx, cy, r, 0, Math.PI * 2); });
+  ctx.stroke(c); ctx.fill(c);
+  for (let i = 0; i < 3; i++) { const j = Math.max(0, Math.sin(t * 7 - i * .9)); ctx.fillStyle = '#2A2233'; ctx.beginPath(); ctx.arc(-38 + i * 38, 2 - j * 12, 12, 0, 7); ctx.fill(); }
+  ctx.restore();
+}
+function banner(ctx, text, a) {
+  ctx.save(); ctx.globalAlpha = clamp(a); const w = 760, h = 96, x = (W - w) / 2, y = 120;
+  ctx.shadowColor = 'rgba(0,0,0,.3)'; ctx.shadowBlur = 18; ctx.shadowOffsetY = 6;
+  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, '#FFE45C'); g.addColorStop(1, '#F7B500'); ctx.fillStyle = g; rr(ctx, x, y, w, h, 26); ctx.fill();
+  ctx.shadowColor = 'transparent'; ctx.lineWidth = 5; ctx.strokeStyle = '#6B4A00'; ctx.stroke();
+  arText(ctx, text, W / 2, y + h / 2 + 4, 800, 50, F.ar, '#2B1D00', w - 60); ctx.restore();
+}
 function drawDuo(ctx, t, e, p, o, env) {
   scene(ctx, t, o);
+  const A = CAST[o.duoA] || CAST.omar, B = CAST[o.duoB] || CAST.bolbol;
   const lvlAt = tt => env ? env[Math.min(env.length - 1, Math.max(0, Math.floor(tt * 30)))] || 0 : 0;
   const seg = p.segs.find(s => t >= s.at && t < s.end + .05);
   let talkA = 0, talkB = 0;
-  if (seg) {
-    // real loudness when there is audio; a gentle chatter otherwise (preview / no voice)
-    const lv = env ? Math.min(1, lvlAt(t) * 7) : .5 + .5 * Math.sin(t * 22);
-    if (seg.who === 'A') talkA = lv; else talkB = lv;
-  }
+  if (seg) { const lv = env ? Math.min(1, lvlAt(t) * 7) : .5 + .5 * Math.sin(t * 22); if (seg.who === 'A') talkA = lv; else talkB = lv; }
   const askNow = p.segs.find(s => s.who === 'A' && t >= s.at - .2 && t < s.end + .35);
   const gest = askNow ? clamp((t - askNow.at + .2) / .3) * clamp((askNow.end + .35 - t) / .3) : 0;
-  const blinkAt = (tt, seed) => { const c = (tt + seed) % 3.4; return c < .12 ? Math.sin(c / .12 * Math.PI) : 0; };
-  const lookA = seg?.who === 'B' ? 1 : .35, lookB = seg?.who === 'A' ? -1 : -.35;
-  sami(ctx, 320, 1560, t, talkA, lookA, gest, blinkAt(t, 0));
-  bolbol(ctx, 770, 1560, t, talkB, lookB, blinkAt(t, 1.7));
-  // captions (top): English line/word in cyan, Arabic answer in white
+  const ansNow = p.segs.find(s => s.who === 'B' && t >= s.at - .1 && t < s.end + .3);
+  const gestB = ansNow ? .55 * clamp((t - ansNow.at + .1) / .3) * clamp((ansNow.end + .3 - t) / .3) : 0;
+  const th = p.thinks.find(k => t >= k.at - .1 && t < k.end + .25);
+  const think = th ? clamp((t - th.at) / .25) * clamp((th.end + .2 - t) / .25) : 0;
+  const blinkAt = (tt, seed) => { const c = (tt + seed) % 3.4; return c < .14 ? Math.sin(c / .14 * Math.PI) : 0; };
+  const FY = 1715, AX = 290, BX = 790;
+  const lookA = seg?.who === 'B' || think ? 1 : .45, lookB = seg?.who === 'A' ? -1 : think ? .6 : -.45;
+  A.draw(ctx, AX, FY, 1.08 * A.h, { t, talk: talkA, look: lookA, gest, blink: blinkAt(t, 0), side: 1, think: 0, seed: 0 });
+  B.draw(ctx, BX, FY, 1.08 * B.h, { t, talk: talkB, look: lookB, gest: gestB, blink: think > .5 ? 0 : blinkAt(t, 1.7), side: -1, think, seed: 2 });
+  bubble(ctx, BX + 150, FY - 760 * 1.08 * B.h - 10, t, think);
+  // banner: title first, then the counter
   const cap = [...p.caps].reverse().find(c => t >= c.at - .05);
-  if (cap) {
-    const a = eBack(prog(t, cap.at, .3));
-    ctx.save(); ctx.translate(W / 2, 330); ctx.scale(.8 + .2 * clamp(a), .8 + .2 * clamp(a)); ctx.globalAlpha = clamp(a);
-    if (cap.word) { const s = fitSize(ctx, cap.word, 800, F.en, 120, 60, 960); outlinedEn(ctx, cap.word, 0, 0, s, '#3FE3F2', '#0B2F4A'); }
-    else { font(ctx, 800, 58, F.en); const lines = wrap(ctx, cap.en, 940); lines.forEach((l, i) => outlinedEn(ctx, l, 0, (i - (lines.length - 1) / 2) * 70, 58, '#3FE3F2', '#0B2F4A')); }
-    ctx.restore();
-    if (cap.ar && t >= cap.arAt - .05) {
-      const b = eBack(prog(t, cap.arAt, .3));
-      ctx.save(); ctx.translate(W / 2, cap.word ? 470 : 480); ctx.scale(.7 + .3 * clamp(b), .7 + .3 * clamp(b)); ctx.globalAlpha = clamp(b);
-      const s = fitSize(ctx, cap.ar, 900, F.ar, cap.word ? 96 : 64, 44, 960); outlinedAr(ctx, cap.ar, 0, 0, s, '#FFFFFF', '#1B1B1B'); ctx.restore();
+  if (t < p.tEnd + .2) banner(ctx, !cap ? 'سؤال وجواب' : p.n > 1 ? `كلمة ${cap.i + 1} من ${p.n}` : 'كلمة اليوم', eOut(prog(t, .15, .4)));
+  if (cap && t < p.tEnd + .1) {
+    const fade = 1 - prog(t, p.tEnd - .1, .3);
+    if (cap.ask) { const q = eBack(prog(t, cap.at, .3)) * fade; if (q > 0) { ctx.save(); ctx.globalAlpha = clamp(q); outlinedAr(ctx, 'ما معنى كلمة', W / 2, 330, 62, '#FFE45C', '#1B1B1B'); ctx.restore(); } }
+    const a = eBack(prog(t, cap.wAt, .3)) * fade;
+    if (a > 0) { ctx.save(); ctx.translate(W / 2, 440); ctx.scale(.8 + .2 * clamp(a), .8 + .2 * clamp(a)); ctx.globalAlpha = clamp(a); const s = fitSize(ctx, cap.word, 800, F.en, 130, 60, 960); outlinedEn(ctx, cap.word + (cap.ask ? '?' : ''), 0, 0, s, '#3FE3F2', '#0B2F4A'); ctx.restore(); }
+    if (t >= cap.arAt - .05) {
+      const b = eBack(prog(t, cap.arAt, .3)) * fade;
+      ctx.save(); ctx.translate(W / 2, 580); ctx.scale(.7 + .3 * clamp(b), .7 + .3 * clamp(b)); ctx.globalAlpha = clamp(b);
+      const s = fitSize(ctx, cap.ar, 900, F.ar, 100, 44, 960); outlinedAr(ctx, cap.ar, 0, 0, s, '#FFFFFF', '#1B1B1B'); ctx.restore();
     }
-    // word counter
-    if (cap.word && p.n > 1) { ctx.save(); ctx.globalAlpha = .9; font(ctx, 800, 34, F.en); const s = `${cap.i + 1}/${p.n}`; const bw = ctx.measureText(s).width + 40; ctx.fillStyle = 'rgba(0,0,0,.45)'; rr(ctx, W - 60 - bw, 170, bw, 56, 28); ctx.fill(); enText(ctx, s, W - 60 - bw / 2, 199, 800, 34, F.en, '#FFFFFF'); ctx.restore(); }
   }
-  if (o.page) { ctx.save(); ctx.globalAlpha = .75; arText(ctx, o.page, W / 2, 120, 700, 32, F.ar, '#FFFFFF', 700); ctx.restore(); }
-  // names under the feet, for the first seconds
+  // closing recap: every word with its meaning
+  const ra = eOut(prog(t, p.tEnd, .5));
+  if (ra > 0) {
+    const n = p.caps.length, rowH = Math.min(92, 560 / n), ch = 170 + rowH * n, cy = 250;
+    ctx.save(); ctx.globalAlpha = ra; ctx.translate(0, (1 - ra) * 60);
+    ctx.fillStyle = 'rgba(16,22,40,.82)'; rr(ctx, 70, cy, W - 140, ch, 44); ctx.fill(); ctx.lineWidth = 5; ctx.strokeStyle = '#FFE45C'; ctx.stroke();
+    arText(ctx, 'راجع الكلمات', W / 2, cy + 70, 800, 54, F.ar, '#FFE45C', 800);
+    p.caps.forEach((c, i) => { const y = cy + 150 + i * rowH, ri = eOut(prog(t, p.tEnd + .3 + i * .15, .4)); ctx.save(); ctx.globalAlpha = ra * ri;
+      const fs = Math.min(54, rowH * .62); enText(ctx, c.word, 300, y, 800, fs, F.en, '#3FE3F2'); arText(ctx, '=', W / 2, y, 800, fs, F.ar, '#FFFFFF', 60); arText(ctx, c.ar, 790, y, 800, fs, F.ar, '#FFFFFF', 400); ctx.restore(); });
+    ctx.restore();
+  }
+  // bottom bar
+  ctx.save(); const g = ctx.createLinearGradient(0, H - 150, 0, H); g.addColorStop(0, '#2E9E4F'); g.addColorStop(1, '#1D7A3A'); ctx.fillStyle = g; ctx.fillRect(0, H - 150, W, 150);
+  ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(0, H - 150, W, 4);
+  arText(ctx, `تابع ${o.page || 'نُطق'} للمزيد`, W / 2, H - 100, 800, 44, F.ar, '#FFFFFF', 960);
+  arText(ctx, 'كلمة إنجليزية جديدة كل يوم', W / 2, H - 46, 700, 34, F.ar, 'rgba(255,255,255,.85)', 960); ctx.restore();
+  // names for the first seconds
   const na = 1 - eOut(prog(t, 3.2, .5));
-  if (na > 0) { ctx.save(); ctx.globalAlpha = na; [[320, 'سامي'], [770, 'بلبل']].forEach(([x, n]) => { font(ctx, 800, 40, F.ar); ctx.direction = 'rtl'; const bw = ctx.measureText(n).width + 50; ctx.fillStyle = 'rgba(0,0,0,.5)'; rr(ctx, x - bw / 2, 1610, bw, 66, 33); ctx.fill(); arText(ctx, n, x, 1644, 800, 40, F.ar, '#FFFFFF', 400); }); ctx.restore(); }
+  if (na > 0) { ctx.save(); ctx.globalAlpha = na; [[AX, A.name], [BX, B.name]].forEach(([x, n]) => { font(ctx, 800, 40, F.ar); ctx.direction = 'rtl'; const bw = ctx.measureText(n).width + 50; ctx.fillStyle = 'rgba(0,0,0,.55)'; rr(ctx, x - bw / 2, FY + 2, bw, 64, 32); ctx.fill(); arText(ctx, n, x, FY + 35, 800, 40, F.ar, '#FFFFFF', 400); }); ctx.restore(); }
 }
 
 export function draw2(ctx, t, e, p, o, env) {

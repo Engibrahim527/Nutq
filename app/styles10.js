@@ -1,7 +1,7 @@
 // Nutq Studio — 10 extra Reel styles, rendered as real video (no prompts):
 // 6 cinematic scenes (macro book, cyber glass, slate chalk, luxury gold, aesthetic desk, printed manuscript)
 // 4 interactive reels (guess the sentence, fill the blank, true/false, use-it challenge)
-import { W, H, F, clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, arBlock, targetSpans, enSentence, drawQ, mix, shortMeaning } from './render.js';
+import { COUNT, W, H, F, clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, arBlock, targetSpans, enSentence, drawQ, mix, shortMeaning } from './render.js';
 
 export const STYLE10 = {
   m_macro: { name: 'الكتاب المكبّر', badge: 'سينمائي', kind: 'cine', desc: 'لقطة مقرّبة جدًا لصفحة مطبوعة، قلم تظليل أصفر يمرّ على الكلمة، علامة استفهام حمراء ثلاثية الأبعاد، قطعات سريعة ثم دوامة إلى شاشة سوداء بالكلمة نيون والمعنى.' },
@@ -55,8 +55,8 @@ export function makePlan10(style, e, clips, o) {
     p.tHead = .15; p.sfx.push({ k: 'pop', at: .2 });
     p.tSent = .5; p.sfx.push({ k: 'whoosh', at: .45 });
     p.voice.push({ k: 's', at: .9 });
-    p.tCount = .9 + s + .3; [0, 1, 2].forEach(i => p.sfx.push({ k: 'tick', at: p.tCount + i }));
-    p.tReveal = p.tCount + 3; p.sfx.push({ k: 'ding', at: p.tReveal }, { k: 'boom', at: p.tReveal });
+    p.tCount = .9 + s + .3; for (let i = 0; i < COUNT; i++) p.sfx.push({ k: 'tick', at: p.tCount + i });
+    p.tReveal = p.tCount + COUNT; p.sfx.push({ k: 'ding', at: p.tReveal }, { k: 'boom', at: p.tReveal });
     p.tCard = p.tReveal + .6; p.voice.push({ k: 'w', at: p.tCard + .2 });
     p.tCta = p.tCard + .2 + w + .7; p.sfx.push({ k: 'rise', at: p.tCta - .1 });
     p.total = p.tCta + 2.4;
@@ -64,8 +64,8 @@ export function makePlan10(style, e, clips, o) {
     p.tHead = .15; p.sfx.push({ k: 'pop', at: .2 });
     p.tSent = .45; p.sfx.push({ k: 'chalk', at: .45, d: 1.0 });
     p.tHint = 1.8; p.sfx.push({ k: 'pop', at: 1.85 });
-    p.tCount = 2.3; [0, 1, 2].forEach(i => p.sfx.push({ k: 'tick', at: p.tCount + i }));
-    p.tReveal = p.tCount + 3; p.sfx.push({ k: 'ding', at: p.tReveal }, { k: 'chalk', at: p.tReveal, d: .6 });
+    p.tCount = 2.3; for (let i = 0; i < COUNT; i++) p.sfx.push({ k: 'tick', at: p.tCount + i });
+    p.tReveal = p.tCount + COUNT; p.sfx.push({ k: 'ding', at: p.tReveal }, { k: 'chalk', at: p.tReveal, d: .6 });
     p.voice.push({ k: 'w', at: p.tReveal + .3 });
     p.tCard = p.tReveal + .3 + w + .2; p.voice.push({ k: 's', at: p.tCard + .2 });
     p.tCta = p.tCard + .2 + s + .5; p.sfx.push({ k: 'rise', at: p.tCta - .1 });
@@ -74,8 +74,8 @@ export function makePlan10(style, e, clips, o) {
     p.tHead = .15; p.sfx.push({ k: 'pop', at: .2 });
     p.tWord = .35; p.sfx.push({ k: 'whoosh', at: .3 }); p.voice.push({ k: 'w', at: .6 });
     p.tBubble = .6 + w + .2; p.sfx.push({ k: 'pop', at: p.tBubble });
-    p.tCount = p.tBubble + .9; [0, 1, 2].forEach(i => p.sfx.push({ k: 'tick', at: p.tCount + i }));
-    p.tReveal = p.tCount + 3; p.sfx.push({ k: o.tf?.isTrue ? 'ding' : 'boom', at: p.tReveal });
+    p.tCount = p.tBubble + .9; for (let i = 0; i < COUNT; i++) p.sfx.push({ k: 'tick', at: p.tCount + i });
+    p.tReveal = p.tCount + COUNT; p.sfx.push({ k: o.tf?.isTrue ? 'ding' : 'boom', at: p.tReveal });
     p.voice.push({ k: 'w', at: p.tReveal + .6 });
     p.tCta = p.tReveal + .6 + w + .8; p.sfx.push({ k: 'rise', at: p.tCta - .1 });
     p.total = p.tCta + 2.3;

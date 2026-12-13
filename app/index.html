@@ -153,8 +153,10 @@ summary{font-weight:800;cursor:pointer;min-height:36px}
     </div>
     <div id="duoOpts" class="voicebox" style="margin-top:12px" hidden>
       <strong>الحوار الكرتوني</strong>
-      <span class="note">فيديو واحد يجمع كلماتك المختارة (حتى 8 كلمات في الفيديو، والباقي في فيديو ثانٍ). سامي يسأل بالإنجليزي وبلبل يجاوب بالعربي. الخلفية شارع مرسوم، أو صورة من هاتفك.</span>
-      <div class="row"><label class="btn sm">اختر صورة خلفية<input type="file" accept="image/*" id="bgFile" hidden></label><button class="btn sm" id="bgClear" hidden>ارجع للشارع المرسوم</button></div>
+      <span class="note">الأول يسأل «ما معنى كلمة …؟» ثم يقول كل كلمة بالإنجليزي، والثاني يفكّر ثم يجاوب بالعربي. فيديو واحد يجمع كلماتك (3 إلى 8 كلمات أفضل؛ الباقي في فيديو ثانٍ).</span>
+      <div class="grid2"><label class="f"><span>الشخصية الأولى (تسأل)</span><select id="duoA"></select></label><label class="f"><span>الشخصية الثانية (تجاوب)</span><select id="duoB"></select></label></div>
+      <span class="note">الخلفية: اختر فيديو أو صورة من هاتفك وسيُمزج مع الشخصيات (بدونها: شارع مرسوم).</span>
+      <div class="row"><label class="btn sm">اختر فيديو أو صورة خلفية<input type="file" accept="video/*,image/*" id="bgFile" hidden></label><button class="btn sm" id="bgClear" hidden>ارجع للشارع المرسوم</button></div>
     </div>
     <h3>الصوت والموسيقى</h3>
     <div class="grid2">
