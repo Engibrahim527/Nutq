@@ -67,6 +67,8 @@ label.f span{display:block;margin-bottom:4px}
 .st strong{font-size:18px}
 .st .badge{justify-self:start;font-size:12px;font-weight:800;border-radius:8px;padding:0 8px;background:var(--hl);color:#16161d}
 .st small{color:var(--sub)}
+.styles .grp{grid-column:1/-1;margin:10px 0 0;font-size:15px;color:var(--sub)}
+@media (max-width:600px){.styles{grid-template-columns:1fr 1fr}.st small{display:none}.st[aria-pressed=true]{grid-column:1/-1}.st[aria-pressed=true] small{display:block}.st strong{font-size:16px}}
 .sw{width:48px;height:48px;border-radius:14px;border:3px solid var(--line);position:relative}
 .sw[aria-pressed=true]{border-color:var(--ink)}
 .sw i{position:absolute;inset:auto 6px 6px auto;width:14px;height:14px;border-radius:4px}
@@ -157,7 +159,7 @@ summary{font-weight:800;cursor:pointer;min-height:36px}
     <div class="row" style="margin-top:10px;gap:16px">
       <label class="row" id="exRow"><input type="checkbox" id="example" checked> أضف جملة مثال مع ترجمتها</label>
       <label class="row" id="shot2Row"><input type="checkbox" id="shot2" checked> لقطة ثانية: الكلمة بحروف ملوّنة على خلفية سوداء</label>
-      <label class="row" id="guessRow"><input type="checkbox" id="guess"> بطاقة في النهاية: «خمّن المعنى»</label>
+      <label class="row" id="guessRow"><input type="checkbox" id="guess"> <span id="guessLbl">بطاقة في النهاية: «خمّن المعنى»</span></label>
     </div>
     <div class="voicebox" style="margin-top:12px">
       <strong>محرك الصوت المجاني</strong>

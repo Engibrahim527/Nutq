@@ -7,6 +7,9 @@ const eOut = x => 1 - (1 - x) ** 3;
 const eBack = x => { const c = 1.70158, c3 = c + 1; return 1 + c3 * (x - 1) ** 3 + c * (x - 1) ** 2; };
 const eInOut = x => x < .5 ? 4 * x ** 3 : 1 - ((-2 * x + 2) ** 3) / 2;
 
+import { STYLE10, makePlan10, draw10 } from './styles10.js';
+export { clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, arBlock, targetSpans, enSentence, enSentenceHand, drawQ, mix, shortMeaning };
+
 export const POS_AR = { noun: 'اسم', verb: 'فعل', adj: 'صفة', adv: 'ظرف', phrasal: 'فعل مركّب' };
 export const POS_EN = { noun: 'noun', verb: 'verb', adj: 'adjective', adv: 'adverb', phrasal: 'phrasal verb' };
 
@@ -168,6 +171,7 @@ function wordBox(ctx, th, word, cx, cy, t, at, qAt, qOutAt) {
 // ---------- plans ----------
 // clips: {w: seconds, s: seconds}. Returns {total, voice:[{k,at}], sfx:[{k,at,d}], ...times}
 export function makePlan(style, entry, clips, o) {
+  if (STYLE10[style]) return makePlan10(style, entry, clips, o);
   const w = clips.w || 1, s = clips.s || 3, ex = o.example !== false && entry.ex && style !== 'dict';
   const p = { style, voice: [], sfx: [] };
   if (style === 'quiz') {
@@ -208,6 +212,7 @@ export function makePlan(style, entry, clips, o) {
 // ---------- scenes ----------
 export function drawFrame(ctx, t, entry, p, o, env) {
   const lvl = env ? env[Math.min(env.length - 1, Math.max(0, Math.floor(t * FPS)))] || 0 : 0;
+  if (STYLE10[p.style]) return draw10(ctx, t, entry, p, o, lvl);
   if (p.style === 'teacher') return drawTeacher(ctx, t, entry, p, o, lvl);
   if (p.style === 'quiz') return drawQuiz(ctx, t, entry, p, o, lvl);
   return drawDict(ctx, t, entry, p, o, lvl);
@@ -545,6 +550,22 @@ function scheduleSfx(ac, out, k, at, d, nb) {
     [[1318.5, .28], [2637, .09], [1975.5, .07]].forEach(([fq, v]) => { const o = ac.createOscillator(), gg = ac.createGain(); o.frequency.value = fq; gg.gain.setValueAtTime(v, at); gg.gain.exponentialRampToValueAtTime(.0001, at + 1.2); o.connect(gg).connect(out); o.start(at); o.stop(at + 1.25); });
   } else if (k === 'tick') {
     const o = ac.createOscillator(); o.type = 'square'; o.frequency.value = 1900; g.gain.setValueAtTime(.12, at); g.gain.exponentialRampToValueAtTime(.0001, at + .04); o.connect(g); o.start(at); o.stop(at + .05);
+  } else if (k === 'glitch') {
+    const s = ac.createBufferSource(); s.buffer = nb; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 900; f.Q.value = 3;
+    for (let x = 0; x < .18; x += .03) g.gain.setValueAtTime(x / .03 % 2 ? .02 : .32, at + x);
+    g.gain.setValueAtTime(0, at + .19); s.connect(f).connect(g); s.start(at, Math.random()); s.stop(at + .2);
+    const o = ac.createOscillator(); o.type = 'square'; o.frequency.setValueAtTime(110, at); o.frequency.setValueAtTime(70, at + .08); const g2 = ac.createGain(); g2.gain.setValueAtTime(.08, at); g2.gain.setValueAtTime(0, at + .16); o.connect(g2).connect(out); o.start(at); o.stop(at + .17);
+  } else if (k === 'shimmer') {
+    [2093, 2637, 3136, 3951, 4186].forEach((fq, i) => { const o = ac.createOscillator(), gg = ac.createGain(); o.type = 'sine'; o.frequency.value = fq; const a2 = at + i * .06; gg.gain.setValueAtTime(0, a2); gg.gain.linearRampToValueAtTime(.07, a2 + .01); gg.gain.exponentialRampToValueAtTime(.0001, a2 + .9); o.connect(gg).connect(out); o.start(a2); o.stop(a2 + 1); });
+  } else if (k === 'click') {
+    const s = ac.createBufferSource(); s.buffer = nb; const f = ac.createBiquadFilter(); f.type = 'highpass'; f.frequency.value = 2500;
+    g.gain.setValueAtTime(.4, at); g.gain.exponentialRampToValueAtTime(.0001, at + .03); s.connect(f).connect(g); s.start(at, Math.random()); s.stop(at + .04);
+  } else if (k === 'page') {
+    const s = ac.createBufferSource(); s.buffer = nb; const f = ac.createBiquadFilter(); f.type = 'lowpass'; f.frequency.setValueAtTime(5000, at); f.frequency.linearRampToValueAtTime(1200, at + .35);
+    g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(.22, at + .08); g.gain.linearRampToValueAtTime(0, at + .35); s.connect(f).connect(g); s.start(at, Math.random()); s.stop(at + .4);
+  } else if (k === 'boom') {
+    const o = ac.createOscillator(); o.frequency.setValueAtTime(90, at); o.frequency.exponentialRampToValueAtTime(35, at + .5);
+    g.gain.setValueAtTime(.7, at); g.gain.exponentialRampToValueAtTime(.0001, at + .7); o.connect(g); o.start(at); o.stop(at + .75);
   } else if (k === 'chalk') {
     const s = ac.createBufferSource(); s.buffer = nb; const f = ac.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = 3200; f.Q.value = .8;
     const len = d || .8; g.gain.setValueAtTime(0, at);

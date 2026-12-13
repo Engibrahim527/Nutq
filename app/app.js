@@ -1,25 +1,32 @@
 import { W, H, FPS, THEMES, BOARDS, MUSIC, POS_AR, loadFonts, makePlan, drawFrame, renderMix, voiceEnvelope, encodeVideo, recordVideo, exportSupport, quizOptions } from './render.js';
 import * as tts from './tts.js';
+import { STYLE10, NEED_S, tfClaim } from './styles10.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const store = {
   get(k, d) { try { const v = localStorage.getItem('nutq.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
   set(k, v) { try { localStorage.setItem('nutq.' + k, JSON.stringify(v)); } catch (e) { } },
 };
-const LEVELS = [['A', 'A1–A2 مبتدئ'], ['B1', 'B1 متوسط'], ['B2', 'B2 فوق المتوسط'], ['C1', 'C1 متقدم']];
-const TOPICS = { all: 'كل المواضيع', daily: 'الحياة اليومية', emotions: 'المشاعر', personality: 'الشخصية والصفات', work: 'العمل', money: 'المال', travel: 'السفر', food: 'الطعام', health: 'الصحة', nature: 'الطبيعة والطقس', tech: 'التكنولوجيا', study: 'الدراسة', relations: 'العلاقات', phrasal: 'أفعال مركبة (Phrasal verbs)' };
+const LEVELS = [['all', 'كل المستويات'], ['B2', 'B2 فوق المتوسط'], ['C1', 'C1 متقدم'], ['C2', 'C2 متمكّن']];
+const TOPICS = { all: 'كل المواضيع', daily: 'الحياة اليومية', emotions: 'المشاعر', personality: 'الشخصية والصفات', work: 'العمل', money: 'المال', travel: 'السفر', food: 'الطعام', health: 'الصحة', nature: 'الطبيعة والطقس', tech: 'التكنولوجيا', study: 'الدراسة', relations: 'العلاقات' };
 const STYLES = {
   dict: { name: 'القاموس — خمّن المعنى', badge: 'الأقوى: 17 ألف – 123 ألف مشاهدة', desc: 'صفحة قاموس قديمة، الكلمة مظللة بالأصفر وعلامة استفهام حمراء ثلاثية الأبعاد. بلا معنى مكتوب: الصوت ينطق الكلمة فقط، والمتابعون يخمّنون.' },
   teacher: { name: 'المعلّم', badge: 'قوي: 14 ألف – 24 ألف', desc: 'معلّم بقميص أزرق أمام السبورة، المعنى العربي كبير بالأصفر والبرتقالي وتحته الكلمة الإنجليزية مع علامة استفهام.' },
+  ...STYLE10,
   quiz: { name: 'اختبر نفسك', badge: 'تجريبي', desc: 'سؤال بثلاثة خيارات وعدّ تنازلي ثم الحل.' },
 };
-const S = Object.assign({ level: 'B1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, example: true, page: 'نُطق | Nutq' }, store.get('settings', {}));
+const GROUPS = [['الأقوى على صفحتك', ['dict', 'teacher']], ['سينمائي — أساليب برنامجك كفيديو جاهز', Object.keys(STYLE10).filter(k => STYLE10[k].kind === 'cine')], ['تفاعلي — يرفع التعليقات والمشاركات', [...Object.keys(STYLE10).filter(k => STYLE10[k].kind === 'int'), 'quiz']]];
+const kindOf = st => STYLE10[st]?.kind || st;
+const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, example: true, page: 'نُطق | Nutq' }, store.get('settings', {}));
 if (S.teacher === 'auto') S.teacher = 'm';
+if (!LEVELS.some(([v]) => v === S.level)) S.level = 'C1';
+if (!STYLES[S.style]) S.style = 'dict';
+if (!TOPICS[S.topic]) S.topic = 'all';
 const save = () => store.set('settings', S);
 let used = new Set(store.get('used', []));
 let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = null;
 const clipCache = new Map();
-let sample = null, downloads = null;
+let sample = null, downloads = null, exclude = new Set();
 
 // ---------- helpers ----------
 let toastT;
@@ -50,7 +57,7 @@ $('#topic').innerHTML = Object.entries(TOPICS).map(([k, v]) => `<option value="$
 $('#topic').value = S.topic;
 $('#topic').addEventListener('change', e => { S.topic = e.target.value; save(); });
 
-function levelOk(lv) { return S.level === 'A' ? /^A/.test(lv) : lv === S.level; }
+function levelOk(lv) { return S.level === 'all' || lv === S.level; }
 function isSel(e) { return sel.some(x => keyOf(x) === keyOf(e)); }
 function renderWords() {
   const box = $('#words');
@@ -80,11 +87,11 @@ $('#sugBank').addEventListener('click', () => {
   renderWords();
 });
 
-const SCHEMA = `Each item: {"w": English word or phrasal verb (lowercase), "pos": one of noun|verb|adj|adv|phrasal, "ipa": American IPA between slashes, "pr": how an Arabic speaker reads it, written in Arabic letters with harakat (e.g. "أَبَنْدَنْت"), "ar": short Modern Standard Arabic meaning, 1–3 words, synonyms separated by "، ", "lv": CEFR level, "tp": one of ${Object.keys(TOPICS).filter(k => k !== 'all').join('|')}, "ex": a short natural example sentence (max 10 words) that contains the word, "exar": Arabic translation of the example}.`;
+const SCHEMA = `Each item: {"w": English word or phrasal verb (lowercase), "pos": one of noun|verb|adj|adv|phrasal, "ipa": American IPA between slashes, "pr": the pronunciation written in Arabic letters with harakat and sukun, using پ for p, ف for v, غ for hard g, تش for ch, ج for j, ث for th (e.g. "أَبَانْدِن", "پْرِدِكَمِنْت", "إِكْسْتَنْت"), "ar": short Arabic meaning, 1–4 words, two near-synonyms separated by " / " (e.g. "يتخلى عن / يهجر"), "lv": CEFR level, "tp": one of ${Object.keys(TOPICS).filter(k => k !== 'all').join('|')}, "ex": a short natural example sentence (max 10 words) that contains the word, "exar": Arabic translation of the example}.`;
 function cleanAI(arr) {
   if (!Array.isArray(arr)) return [];
   return arr.filter(x => x && typeof x.w === 'string' && typeof x.ar === 'string').map(x => ({
-    w: String(x.w).trim(), pos: ['noun', 'verb', 'adj', 'adv', 'phrasal'].includes(x.pos) ? x.pos : 'noun', ipa: String(x.ipa || ''), pr: String(x.pr || ''), ar: String(x.ar), lv: String(x.lv || S.level).slice(0, 2), tp: String(x.tp || S.topic), ex: String(x.ex || ''), exar: String(x.exar || ''), src: 'ai',
+    w: String(x.w).trim(), pos: ['noun', 'verb', 'adj', 'adv', 'phrasal'].includes(x.pos) ? x.pos : 'noun', ipa: String(x.ipa || ''), pr: String(x.pr || ''), ar: String(x.ar), lv: String(x.lv || (S.level === 'all' ? 'C1' : S.level)).slice(0, 2), tp: String(x.tp || S.topic), ex: String(x.ex || ''), exar: String(x.exar || ''), src: 'ai',
   }));
 }
 function aiError(e) {
@@ -96,19 +103,19 @@ function aiError(e) {
 }
 $('#sugAI').addEventListener('click', async () => {
   if (!sample) return toast('الذكاء الاصطناعي غير متاح في هذا العرض. استخدم البنك.');
-  const lvl = S.level === 'A' ? 'A2' : S.level, topic = S.topic === 'all' ? 'any everyday topic' : S.topic;
+  const lvl = S.level === 'all' ? 'B2–C2' : S.level, topic = S.topic === 'all' ? 'any everyday topic' : S.topic;
   const avoid = [...new Set([...used, ...sel.map(keyOf)])].slice(-300).join(', ');
   const st = $('#sugStatus'); status(st, 'Claude يفكر في كلمات مناسبة… (قد يستغرق دقيقة)');
   $('#sugAI').disabled = true;
   try {
     const arr = await sample.json(`You help an Arabic–English vocabulary Facebook page make short vertical "dictionary" Reels for Arabic speakers.
 Suggest 10 useful English words or phrasal verbs for CEFR level ${lvl}, topic: ${topic}.
-Pick words people meet in real life, that are interesting, and that fit a 10-second video. Mix parts of speech.
+Pick advanced, useful words (B2–C2) people meet in articles, series and real life, that are interesting and fit a 10-second video. Mix parts of speech. Avoid very common textbook words like abandon, ambiguous or diligent.
 Do not suggest any of these: ${avoid || '(none)'}.
 Never mention any book, author or source.
 ${SCHEMA}
 Reply with only a JSON array.`, { cache: false });
-    const got = cleanAI(arr).filter(x => !used.has(keyOf(x)));
+    const got = cleanAI(arr).filter(x => !used.has(keyOf(x)) && !exclude.has(keyOf(x)) && !bank.some(b => keyOf(b) === keyOf(x)));
     sugg = got; status(st, got.length ? '' : 'لم تصل اقتراحات، حاول مرة أخرى.'); renderWords();
   } catch (e) { status(st, aiError(e)); }
   $('#sugAI').disabled = false;
@@ -128,17 +135,18 @@ Reply with only a JSON array with one item.`, { modelTier: 'quick' });
 });
 $('#addManual').addEventListener('click', () => {
   const w = $('#customW').value.trim(); if (!w) return toast('اكتب كلمة أولًا');
-  const e = { w, pos: 'noun', ipa: '', pr: '', ar: '', lv: S.level === 'A' ? 'A2' : S.level, tp: S.topic, ex: '', exar: '', src: 'custom' };
+  const e = { w, pos: 'noun', ipa: '', pr: '', ar: '', lv: S.level === 'all' ? 'C1' : S.level, tp: S.topic, ex: '', exar: '', src: 'custom' };
   const hit = bank.find(b => keyOf(b) === keyOf(e)); sel.push(hit ? { ...hit } : e); saveSel();
   cur = sel.length - 1; $('#customW').value = ''; renderCount(); location.hash = '#studio';
 });
 
 // ---------- style tab ----------
 function renderStyle() {
-  $('#styles').innerHTML = Object.entries(STYLES).map(([k, s]) => `<button class="st" data-st="${k}" aria-pressed="${S.style === k}"><span class="badge">${s.badge}</span><strong>${s.name}</strong><small>${s.desc}</small></button>`).join('');
-  const isT = S.style === 'teacher', isQ = S.style === 'quiz', isD = S.style === 'dict';
+  $('#styles').innerHTML = GROUPS.map(([g, ks]) => `<h4 class="grp">${g}</h4>` + ks.map(k => { const s = STYLES[k]; return `<button class="st" data-st="${k}" aria-pressed="${S.style === k}"><span class="badge">${s.badge}</span><strong>${s.name}</strong><small>${s.desc}</small></button>`; }).join('')).join('');
+  const isT = S.style === 'teacher', isQ = S.style === 'quiz', isD = S.style === 'dict', kd = kindOf(S.style);
   $('#themeH').hidden = !isQ; $('#themes').hidden = !isQ; $('#teacherOpts').hidden = !isT;
-  $('#exRow').hidden = isD; $('#shot2Row').hidden = !isD; $('#guessRow').hidden = isQ;
+  $('#exRow').hidden = isD || kd === 'int'; $('#shot2Row').hidden = !isD; $('#guessRow').hidden = isQ || kd === 'int';
+  $('#guessLbl').textContent = kd === 'cine' ? 'بطاقة في النهاية: «احفظ وتابع»' : isT ? 'بطاقة في النهاية: «تابع واكتب جملة»' : 'بطاقة في النهاية: «خمّن المعنى»';
   $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) => `<button class="sw" data-th="${k}" aria-pressed="${S.theme === k}" title="${t.name}" aria-label="${t.name}" style="background:${t.bg}"><i style="background:${t.hl}"></i></button>`).join('');
 }
 $('#styles').addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return; S.style = b.dataset.st; if (S.style === 'quiz' && S.theme === 'paper') S.theme = 'night'; save(); renderStyle(); drawStatic(); });
@@ -175,7 +183,7 @@ async function bankClip(e, kind) {
 }
 function f32ToBuffer({ data, sampleRate }) { const b = new AudioBuffer({ length: data.length, sampleRate, numberOfChannels: 1 }); b.copyToChannel(data, 0); return b; }
 async function getClips(e) {
-  const needS = S.example && e.ex && S.style !== 'dict';
+  const ns = NEED_S[S.style], needS = !!e.ex && (ns === 'always' || (ns !== 'no' && S.example && S.style !== 'dict'));
   const k = [S.voice, e.w, e.ex, e.userW?.name, e.userS?.name, needS].join('|');
   if (clipCache.has(k)) return clipCache.get(k);
   const out = {};
@@ -191,7 +199,7 @@ async function getClips(e) {
 }
 function optsFor(e) {
   const g = tts.VOICES[S.voice]?.g || 'f';
-  return { theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), filler: filler(e) };
+  return { theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), tf: tfClaim(e, bank.length ? bank : sel), filler: filler(e) };
 }
 // neighbouring headwords for the dictionary page, in alphabetical order around the word
 function filler(e) {
@@ -208,11 +216,12 @@ let playing = null;
 function curEntry() { return sel[cur]; }
 function drawStatic() {
   if (playing) return;
-  const e = curEntry() || bank.find(b => b.w === 'abundant') || { w: 'abundant', pos: 'adj', ipa: '/əˈbʌndənt/', pr: 'أَبَنْدَنْت', ar: 'وفير، غزير', ex: 'The garden has abundant flowers in spring.', exar: 'في الحديقة أزهار وفيرة في الربيع.' };
+  const e = curEntry() || bank.find(b => b.w === 'savvy') || { w: 'savvy', pos: 'adj', ipa: '/ˈsævi/', pr: 'سَافِي', ar: 'ذكي وعملي / عارف وخبير', ex: 'My grandma is surprisingly savvy with phones.', exar: 'جدتي خبيرة بالموبايلات بشكل مفاجئ.' };
   const cached = [...clipCache.entries()].find(([k]) => k.startsWith(S.voice + '|' + e.w + '|'));
   const d = cached ? { w: cached[1].w?.duration, s: cached[1].s?.duration } : { w: 1, s: 2.8 };
   const o = optsFor(e), p = makePlan(S.style, e, d, o);
-  const t = S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
+  const kd = kindOf(S.style);
+  const t = kd === 'cine' ? p.tMean + .9 : S.style === 'i_use' ? (p.tEx != null ? p.tEx + 1 : p.tPron + 1) : kd === 'int' ? p.tReveal + (S.style === 'i_blank' ? 1.2 : 1.6) : S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
   drawFrame(ctx, t, e, p, o, null);
   $('#curLabel').innerHTML = sel.length ? `الكلمة ${cur + 1} من ${sel.length}: <span>${esc(e.w)}</span>` : 'معاينة بكلمة مثال';
   $('#prev').disabled = cur <= 0; $('#next').disabled = cur >= sel.length - 1;
@@ -271,7 +280,7 @@ const POST_TAGS = { daily: '#الحياة_اليومية', emotions: '#المش�
 function makePost(e, style, variant = 0) {
   const n = (keyOf(e).length + variant) % 4, page = S.page;
   const wt = '#' + e.w.replace(/[^A-Za-z]+/g, '_').replace(/^_|_$/g, '');
-  const tags = ['#تعلم_الانجليزية', '#EnglishVocabulary', '#نطق', '#كلمة_اليوم', '#انگليزي', '#LearnEnglish', wt].join(' ');
+  const tags = ['#تعلم_الانجليزية', '#EnglishVocabulary', '#نطق', '#كلمة_اليوم', '#انگليزي', '#LearnEnglish', style === 'i_blank' ? '#أكمل_الفراغ' : wt].join(' ');
   if (style === 'dict' || style === 'quiz') {
     const hooks = [
       `خلّوا الصوت شغّال 🔊 واسمعوا الكلمة وخمّنوا معناها بالتعليقات 👇`,
@@ -283,6 +292,13 @@ function makePost(e, style, variant = 0) {
     const share = [`🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, `🤝 دزّوها لصديق وشوفوا منو يعرفها أول`, `🤝 تاگ لصديقك حتى يخمّن وياك`, `🤝 شاركوا المنشور ويه أصدقائكم`];
     return [hooks[n], '', `🔤 ${e.w}`, '', pin[(n + 1) % 4], share[(n + 2) % 4], `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`, '', tags].join('\n');
   }
+  const sh = (arr, i = 0) => arr[(n + i) % arr.length];
+  const follow = `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`;
+  if (style === 'i_guess') return [sh([`🤔 قبل ما تكمل القراءة… جرّب تفهم معنى الجملة كاملة وخمّن بالتعليقات شنو تعني!`, `🧠 تحدّي الترجمة: شنو معنى هالجملة؟ اكتب ترجمتك قبل لا يطلع الجواب 👇`, `🎯 منو يترجم الجملة صح من أول مرة؟ جاوبوا بالتعليقات 👇`]), '', `🔤 ${e.ex}`, '', `📌 أحسن ترجمة راح أثبّتها`, `🤝 شاركوها ويه صديق يحب يتحدّى`, follow, '', tags].join('\n');
+  if (style === 'i_blank') return [sh([`📝 جرّب تكمل الجملة بنفسك قبل ما تشوف الحل، واكتب إجابتك بالتعليقات!`, `✍️ شنو الكلمة الناقصة؟ اكتبها بالتعليقات قبل لا يطلع الجواب 👇`, `🔥 أكمل الفراغ إذا تكدر! الجواب بآخر الفيديو 👇`]), '', `🔤 تلميح: تبدأ بحرف ${e.w[0].toUpperCase()}`, '', `📌 أول جواب صحيح راح أثبّته`, `🤝 تاگ لصديقك حتى يجاوب وياك`, follow, '', tags].join('\n');
+  if (style === 'i_tf') return [sh([`✅❌ صوّتوا بالتعليقات: المعنى صحيح ولا لأ؟`, `صح ولا خطأ؟ 🤔 اكتبوا «صح» أو «خطأ» قبل لا يطلع الجواب 👇`, `⚡ تحدّي سريع: هذا المعنى صحيح؟ جاوبوا بكلمة وحدة 👇`]), '', `🔤 ${e.w}`, '', `📊 كم واحد جاوب صح؟ علّقوا بالنتيجة`, `🤝 شاركوها ويه صديق وشوفوا منو يعرفها`, follow, '', tags].join('\n');
+  if (style === 'i_use') return [sh([`🎯 التحدي اليوم: استخدم هذي الكلمة بجملة من عندك واكتبها بالتعليقات!`, `✍️ كلمة اليوم ${e.w} — اكتب بيها جملة وأنا أصححها 👇`, `💬 تعلمت ${e.w}؟ هسه دورك: جملة من عندك بالتعليقات 👇`]), '', `🔹 الكلمة: ${e.w}`, `🔹 المعنى: ${e.ar}`, `🔹 النطق: ${e.pr}`, '', `🔁 شارك المنشور مع صديق يحتاج يتعلمها`, follow, '', tags].join('\n');
+  if (kindOf(style) === 'cine') return [sh([`كيف تنطق كلمة "${e.w}" بشكل صحيح؟ 🎙️✨`, `🔊 شغّلوا الصوت وتعلّموا نطق "${e.w}" صح`, `✨ كلمة اليوم: ${e.w} — اسمعها واحفظها`, `🎧 كلمة لازم تعرفها: ${e.w}`]), '', `🔹 الكلمة: ${e.w}`, `🔹 طريقة النطق: "${e.pr}"`, `🔹 المعنى بالعربية: ${e.ar}`, '', `📌 احفظ المقطع للمراجعة وشاركه مع مهتم بتعلم الإنجليزية 🚀`, `💬 اكتب جملة بالكلمة بالتعليقات`, follow, '', tags].join('\n');
   // teacher: the meaning is on screen, so ask for a sentence
   const hooks = [`كلمة اليوم: ${e.w} 👨‍🏫`, `تعرفون هاي الكلمة؟ ${e.w} ✨`, `${e.w} = ${e.ar} 📖`, `تعلّم كلمة جديدة بعشر ثواني ⏱️ ${e.w}`];
   return [hooks[n], '', `📖 المعنى: ${e.ar}`, `🗣️ النطق: ${e.pr}`, '', `💬 اكتبوا جملة بيها بالتعليقات وأنا أصححها`, `🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`, '', tags].join('\n');
@@ -358,8 +374,8 @@ function addResult(e, out, dur) {
       const btn = ev.target; btn.disabled = true; const old = ta.value; ta.value = 'Claude يكتب…';
       try {
         await sample(`Write a Facebook post caption for a short vocabulary Reel on an Arabic–English page called "${S.page}". Write it in Iraqi Arabic dialect (e.g. خلّوا، شنو، ويه، راح).
-Word: ${e.w}.${style === 'teacher' ? ` The video shows the meaning (${e.ar}), so ask followers to write a sentence using the word.` : ` The video only pronounces the word; it is a guess-the-meaning challenge, so NEVER write or hint at the meaning (${e.ar}) anywhere in the post.`}
-Structure: a first line telling people to keep the sound on and guess the meaning in the comments, the word itself, a line saying the first correct answer will be pinned, a line asking to share with a friend, a line asking to follow the page for a new word every day, then 6–8 hashtags including #تعلم_الانجليزية and #EnglishVocabulary.
+Word: ${e.w}.${style !== 'dict' && style !== 'quiz' ? ` The video shows the meaning (${e.ar}), so ask followers to write a sentence using the word.` : ` The video only pronounces the word; it is a guess-the-meaning challenge, so NEVER write or hint at the meaning (${e.ar}) anywhere in the post.`}
+Structure: ${style === 'dict' || style === 'quiz' ? 'a first line telling people to keep the sound on and guess the meaning in the comments' : style === 'i_guess' ? 'a first line challenging people to translate the example sentence (' + e.ex + ') in the comments' : style === 'i_blank' ? 'a first line challenging people to guess the missing word of the sentence in the comments (do not write the word itself)' : style === 'i_tf' ? 'a first line asking people to vote true or false in the comments' : 'a strong hook line about the word'}, ${style === 'i_blank' ? 'a hint with its first letter' : 'the word itself'}, a line saying the first correct answer will be pinned, a line asking to share with a friend, a line asking to follow the page for a new word every day, then 6–8 hashtags including #تعلم_الانجليزية and #EnglishVocabulary.
 Use a few emojis at line starts. Keep it under 70 words. Never mention any book, author or source. Reply with the post text only.`, { cache: false, onText: ({ text }) => ta.value = text });
       } catch (err) { ta.value = old; toast(aiError(err)); }
       btn.disabled = false;
@@ -373,6 +389,7 @@ async function boot() {
   renderLevels(); renderStyle(); renderCount(); route();
   loadFonts().then(drawStatic);
   try { bank = await (await fetch('data/bank.json')).json(); } catch (e) { bank = []; toast('تعذّر تحميل بنك الكلمات'); }
+  fetch('data/exclude.json').then(r => r.json()).then(a => exclude = new Set(a)).catch(() => { });
   if (sel.length) sel = sel.map(e => { const b = bank.find(x => keyOf(x) === keyOf(e) && x.ex === e.ex); return b && !e.a ? { ...e, a: b.a } : e; });
   $('#sugBank').click(); drawStatic(); engineUI();
   const use = window.claude?.use;
