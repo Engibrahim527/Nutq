@@ -1,0 +1,385 @@
+import { W, H, FPS, THEMES, BOARDS, MUSIC, POS_AR, loadFonts, makePlan, drawFrame, renderMix, voiceEnvelope, encodeVideo, recordVideo, exportSupport, quizOptions } from './render.js';
+import * as tts from './tts.js';
+{
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+const store = {
+  get(k, d) { try { const v = localStorage.getItem('nutq.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem('nutq.' + k, JSON.stringify(v)); } catch (e) { } },
+};
+const LEVELS = [['A', 'A1–A2 مبتدئ'], ['B1', 'B1 متوسط'], ['B2', 'B2 فوق المتوسط'], ['C1', 'C1 متقدم']];
+const TOPICS = { all: 'كل المواضيع', daily: 'الحياة اليومية', emotions: 'المشاعر', personality: 'الشخصية والصفات', work: 'العمل', money: 'المال', travel: 'السفر', food: 'الطعام', health: 'الصحة', nature: 'الطبيعة والطقس', tech: 'التكنولوجيا', study: 'الدراسة', relations: 'العلاقات', phrasal: 'أفعال مركبة (Phrasal verbs)' };
+const STYLES = {
+  dict: { name: 'القاموس — خمّن المعنى', badge: 'الأقوى: 17 ألف – 123 ألف مشاهدة', desc: 'صفحة قاموس قديمة، الكلمة مظللة بالأصفر وعلامة استفهام حمراء ثلاثية الأبعاد. بلا معنى مكتوب: الصوت ينطق الكلمة فقط، والمتابعون يخمّنون.' },
+  teacher: { name: 'المعلّم', badge: 'قوي: 14 ألف – 24 ألف', desc: 'معلّم بقميص أزرق أمام السبورة، المعنى العربي كبير بالأصفر والبرتقالي وتحته الكلمة الإنجليزية مع علامة استفهام.' },
+  quiz: { name: 'اختبر نفسك', badge: 'تجريبي', desc: 'سؤال بثلاثة خيارات وعدّ تنازلي ثم الحل.' },
+};
+const S = Object.assign({ level: 'B1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, example: true, page: 'نُطق | Nutq' }, store.get('settings', {}));
+if (S.teacher === 'auto') S.teacher = 'm';
+const save = () => store.set('settings', S);
+let used = new Set(store.get('used', []));
+let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = null;
+const clipCache = new Map();
+let sample = null, downloads = null;
+
+// ---------- helpers ----------
+let toastT;
+function toast(msg) { const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toastT); toastT = setTimeout(() => t.hidden = true, 3200); }
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const keyOf = e => e.w.toLowerCase().trim();
+function status(el, msg) { el.hidden = !msg; el.textContent = msg || ''; }
+const saveSel = () => store.set('sel', sel.map(({ userW, userS, ...e }) => e));
+
+// ---------- tabs ----------
+function route() {
+  let tab = (location.hash || '#words').slice(1); if (!['words', 'style', 'studio'].includes(tab)) tab = 'words';
+  document.body.dataset.tab = tab;
+  ['words', 'style', 'studio'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  $$('nav a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
+  if (tab === 'studio') renderEditor();
+  drawStatic();
+}
+addEventListener('hashchange', route);
+
+// ---------- words tab ----------
+function renderLevels() {
+  $('#levels').innerHTML = LEVELS.map(([v, n]) => `<button class="chip" data-lv="${v}" aria-pressed="${S.level === v}">${n}</button>`).join('');
+}
+$('#levels').addEventListener('click', e => { const b = e.target.closest('[data-lv]'); if (!b) return; S.level = b.dataset.lv; save(); renderLevels(); });
+$('#topic').innerHTML = Object.entries(TOPICS).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('#topic').value = S.topic;
+$('#topic').addEventListener('change', e => { S.topic = e.target.value; save(); });
+
+function levelOk(lv) { return S.level === 'A' ? /^A/.test(lv) : lv === S.level; }
+function isSel(e) { return sel.some(x => keyOf(x) === keyOf(e)); }
+function renderWords() {
+  const box = $('#words');
+  if (!sugg.length) { box.innerHTML = `<div class="empty">اضغط «اقترح من البنك» لترى كلمات مناسبة.</div>`; return; }
+  box.innerHTML = sugg.map((e, i) => `<button class="w" data-i="${i}" aria-pressed="${isSel(e)}">
+    <span class="tick">${isSel(e) ? '✓' : ''}</span>
+    <span class="en"><mark>${esc(e.w)}</mark></span>
+    <span class="ar">${esc(e.ar)}</span>
+    <span class="meta"><span class="tag">${esc(e.lv)}</span><span class="tag">${esc(POS_AR[e.pos] || e.pos)}</span><span>${esc(e.pr)}</span>${used.has(keyOf(e)) ? '<span class="used">نُشرت سابقًا</span>' : ''}${e.src === 'ai' ? '<span class="tag">ذكاء اصطناعي</span>' : ''}</span>
+  </button>`).join('');
+}
+function renderCount() {
+  $('#selCount').textContent = sel.length ? `اخترت ${sel.length} ${sel.length === 1 ? 'كلمة' : sel.length === 2 ? 'كلمتين' : 'كلمات'}: ${sel.map(x => x.w).join('، ')}` : 'لم تختر أي كلمة بعد';
+}
+$('#words').addEventListener('click', e => {
+  const b = e.target.closest('.w'); if (!b) return;
+  const it = sugg[+b.dataset.i];
+  if (isSel(it)) sel = sel.filter(x => keyOf(x) !== keyOf(it)); else sel.push({ ...it });
+  cur = Math.min(cur, Math.max(0, sel.length - 1)); saveSel(); renderWords(); renderCount(); drawStatic();
+});
+$('#sugBank').addEventListener('click', () => {
+  const show = $('#showUsed').checked;
+  let pool = bank.filter(e => levelOk(e.lv) && (S.topic === 'all' || e.tp === S.topic) && (show || !used.has(keyOf(e))));
+  if (!pool.length) pool = bank.filter(e => (S.topic === 'all' || e.tp === S.topic) && (show || !used.has(keyOf(e))));
+  sugg = shuffle(pool).slice(0, 12);
+  status($('#sugStatus'), pool.length ? '' : 'لا توجد كلمات جديدة لهذا الاختيار في البنك — جرّب الذكاء الاصطناعي.');
+  renderWords();
+});
+
+const SCHEMA = `Each item: {"w": English word or phrasal verb (lowercase), "pos": one of noun|verb|adj|adv|phrasal, "ipa": American IPA between slashes, "pr": how an Arabic speaker reads it, written in Arabic letters with harakat (e.g. "أَبَنْدَنْت"), "ar": short Modern Standard Arabic meaning, 1–3 words, synonyms separated by "، ", "lv": CEFR level, "tp": one of ${Object.keys(TOPICS).filter(k => k !== 'all').join('|')}, "ex": a short natural example sentence (max 10 words) that contains the word, "exar": Arabic translation of the example}.`;
+function cleanAI(arr) {
+  if (!Array.isArray(arr)) return [];
+  return arr.filter(x => x && typeof x.w === 'string' && typeof x.ar === 'string').map(x => ({
+    w: String(x.w).trim(), pos: ['noun', 'verb', 'adj', 'adv', 'phrasal'].includes(x.pos) ? x.pos : 'noun', ipa: String(x.ipa || ''), pr: String(x.pr || ''), ar: String(x.ar), lv: String(x.lv || S.level).slice(0, 2), tp: String(x.tp || S.topic), ex: String(x.ex || ''), exar: String(x.exar || ''), src: 'ai',
+  }));
+}
+function aiError(e) {
+  const c = e?.code;
+  if (c === 'not_granted' || c === 'sampling_disabled') return 'لم يُسمح باستخدام Claude داخل الصفحة.';
+  if (c === 'rate_limited') return 'طلبات كثيرة الآن، حاول بعد قليل.';
+  if (c === 'invalid_json') return 'جاء الرد بصيغة غير مفهومة، اضغط مرة أخرى.';
+  return 'تعذّر الاتصال بالذكاء الاصطناعي الآن.';
+}
+$('#sugAI').addEventListener('click', async () => {
+  if (!sample) return toast('الذكاء الاصطناعي غير متاح في هذا العرض. استخدم البنك.');
+  const lvl = S.level === 'A' ? 'A2' : S.level, topic = S.topic === 'all' ? 'any everyday topic' : S.topic;
+  const avoid = [...new Set([...used, ...sel.map(keyOf)])].slice(-300).join(', ');
+  const st = $('#sugStatus'); status(st, 'Claude يفكر في كلمات مناسبة… (قد يستغرق دقيقة)');
+  $('#sugAI').disabled = true;
+  try {
+    const arr = await sample.json(`You help an Arabic–English vocabulary Facebook page make short vertical "dictionary" Reels for Arabic speakers.
+Suggest 10 useful English words or phrasal verbs for CEFR level ${lvl}, topic: ${topic}.
+Pick words people meet in real life, that are interesting, and that fit a 10-second video. Mix parts of speech.
+Do not suggest any of these: ${avoid || '(none)'}.
+Never mention any book, author or source.
+${SCHEMA}
+Reply with only a JSON array.`, { cache: false });
+    const got = cleanAI(arr).filter(x => !used.has(keyOf(x)));
+    sugg = got; status(st, got.length ? '' : 'لم تصل اقتراحات، حاول مرة أخرى.'); renderWords();
+  } catch (e) { status(st, aiError(e)); }
+  $('#sugAI').disabled = false;
+});
+$('#addAI').addEventListener('click', async () => {
+  const w = $('#customW').value.trim(); if (!w) return toast('اكتب كلمة أولًا');
+  if (!sample) return toast('الذكاء الاصطناعي غير متاح هنا — استخدم «أضف وسأكتب التفاصيل».');
+  const st = $('#sugStatus'); status(st, 'Claude يكتب تفاصيل الكلمة…');
+  try {
+    const arr = await sample.json(`Give dictionary details for the English entry "${w}" for Arabic-speaking learners. Never mention any book, author or source.
+${SCHEMA}
+Reply with only a JSON array with one item.`, { modelTier: 'quick' });
+    const got = cleanAI(arr); if (!got.length) throw { code: 'invalid_json' };
+    got[0].src = 'custom'; sel.push(got[0]); saveSel(); sugg = [got[0], ...sugg.filter(x => keyOf(x) !== keyOf(got[0]))];
+    status(st, ''); renderWords(); renderCount(); $('#customW').value = ''; toast('أُضيفت الكلمة إلى اختياراتك');
+  } catch (e) { status(st, aiError(e)); }
+});
+$('#addManual').addEventListener('click', () => {
+  const w = $('#customW').value.trim(); if (!w) return toast('اكتب كلمة أولًا');
+  const e = { w, pos: 'noun', ipa: '', pr: '', ar: '', lv: S.level === 'A' ? 'A2' : S.level, tp: S.topic, ex: '', exar: '', src: 'custom' };
+  const hit = bank.find(b => keyOf(b) === keyOf(e)); sel.push(hit ? { ...hit } : e); saveSel();
+  cur = sel.length - 1; $('#customW').value = ''; renderCount(); location.hash = '#studio';
+});
+
+// ---------- style tab ----------
+function renderStyle() {
+  $('#styles').innerHTML = Object.entries(STYLES).map(([k, s]) => `<button class="st" data-st="${k}" aria-pressed="${S.style === k}"><span class="badge">${s.badge}</span><strong>${s.name}</strong><small>${s.desc}</small></button>`).join('');
+  const isT = S.style === 'teacher', isQ = S.style === 'quiz', isD = S.style === 'dict';
+  $('#themeH').hidden = !isQ; $('#themes').hidden = !isQ; $('#teacherOpts').hidden = !isT;
+  $('#exRow').hidden = isD; $('#shot2Row').hidden = !isD; $('#guessRow').hidden = isQ;
+  $('#themes').innerHTML = Object.entries(THEMES).map(([k, t]) => `<button class="sw" data-th="${k}" aria-pressed="${S.theme === k}" title="${t.name}" aria-label="${t.name}" style="background:${t.bg}"><i style="background:${t.hl}"></i></button>`).join('');
+}
+$('#styles').addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (!b) return; S.style = b.dataset.st; if (S.style === 'quiz' && S.theme === 'paper') S.theme = 'night'; save(); renderStyle(); drawStatic(); });
+$('#themes').addEventListener('click', e => { const b = e.target.closest('[data-th]'); if (!b) return; S.theme = b.dataset.th; save(); renderStyle(); drawStatic(); });
+$('#board').innerHTML = Object.entries(BOARDS).map(([k, b]) => `<option value="${k}">${b.name}</option>`).join('');
+$('#voice').innerHTML = Object.entries(tts.VOICES).map(([k, v]) => `<option value="${k}">${v.name}${k === 'af_heart' || k === 'am_michael' ? ' — جاهز فورًا لكلمات البنك' : ''}</option>`).join('');
+$('#music').innerHTML = Object.entries(MUSIC).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
+for (const id of ['board', 'teacher', 'voice', 'music']) { $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
+$('#vol').value = S.vol; $('#vol').addEventListener('input', e => { S.vol = +e.target.value; save(); });
+for (const id of ['example', 'shot2', 'guess']) { $('#' + id).checked = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.checked; save(); drawStatic(); }); }
+$('#page').value = S.page; $('#page').addEventListener('input', e => { S.page = e.target.value.trim() || 'نُطق'; save(); drawStatic(); });
+
+async function engineUI() {
+  const m = $('#engineMeter'), btn = $('#loadEngine');
+  if (tts.ready()) { btn.hidden = true; m.hidden = true; $('#engineNote').textContent = 'محرك الصوت جاهز: يمكن نطق أي كلمة بأي صوت، مجانًا وداخل جهازك.'; return; }
+  if (await tts.cached()) btn.textContent = 'شغّل محرك الصوت (محفوظ في جهازك)';
+}
+async function loadEngine() {
+  const m = $('#engineMeter'), btn = $('#loadEngine'); btn.disabled = true; m.hidden = false;
+  try {
+    await tts.load((p, phase) => { m.firstElementChild.style.width = (p * 100).toFixed(1) + '%'; btn.textContent = phase === 'init' ? 'جاري التشغيل…' : `جاري التحميل ${Math.round(p * 100)}%`; });
+    toast('محرك الصوت جاهز'); engineUI();
+  } catch (e) { btn.disabled = false; btn.textContent = 'أعد المحاولة'; toast('تعذّر تحميل محرك الصوت. تأكد من الاتصال وأعد المحاولة.'); }
+}
+$('#loadEngine').addEventListener('click', loadEngine);
+
+// ---------- audio clips ----------
+const decCtx = () => new OfflineAudioContext(1, 1, 48000);
+async function bankClip(e, kind) {
+  const ref = e.a?.[`${S.voice}_${kind}`]; if (!ref) return null;
+  if (!bankBin) bankBin = fetch('data/bank.mp3').then(r => { if (!r.ok) throw new Error('bank'); return r.arrayBuffer(); });
+  const buf = await bankBin;
+  return decCtx().decodeAudioData(buf.slice(ref[0], ref[0] + ref[1]));
+}
+function f32ToBuffer({ data, sampleRate }) { const b = new AudioBuffer({ length: data.length, sampleRate, numberOfChannels: 1 }); b.copyToChannel(data, 0); return b; }
+async function getClips(e) {
+  const needS = S.example && e.ex && S.style !== 'dict';
+  const k = [S.voice, e.w, e.ex, e.userW?.name, e.userS?.name, needS].join('|');
+  if (clipCache.has(k)) return clipCache.get(k);
+  const out = {};
+  out.w = e.userW ? await decCtx().decodeAudioData(await e.userW.arrayBuffer()) : await bankClip(e, 'w');
+  if (needS) out.s = e.userS ? await decCtx().decodeAudioData(await e.userS.arrayBuffer()) : (e.ex === bank.find(b => keyOf(b) === keyOf(e))?.ex ? await bankClip(e, 's') : null);
+  if (!out.w || (needS && !out.s)) {
+    if (!tts.ready()) throw { code: 'engine' };
+    if (!out.w) out.w = f32ToBuffer(await tts.synth(e.w + '.', S.voice, .85));
+    if (needS && !out.s) out.s = f32ToBuffer(await tts.synth(e.ex, S.voice, .92));
+  }
+  clipCache.set(k, out);
+  return out;
+}
+function optsFor(e) {
+  const g = tts.VOICES[S.voice]?.g || 'f';
+  return { theme: S.theme, board: S.board, teacher: S.teacher, page: S.page, example: S.example, shot2: S.shot2, guess: S.guess, quiz: quizOptions(e, bank.length ? bank : sel), filler: filler(e) };
+}
+// neighbouring headwords for the dictionary page, in alphabetical order around the word
+function filler(e) {
+  const all = [...bank.filter(b => !b.w.includes(' ') && keyOf(b) !== keyOf(e))].sort((a, b) => a.w.localeCompare(b.w));
+  let i = all.findIndex(b => b.w.localeCompare(e.w) > 0); if (i < 0) i = all.length;
+  const out = []; for (let r = 0; r < 15; r++) { const j = r < 7 ? i - 7 + r : i + r - 8; out.push(r === 7 ? null : all[j] || null); }
+  return out;
+}
+const ready = e => e && e.w && e.ar;
+
+// ---------- preview ----------
+const cv = $('#cv'), ctx = cv.getContext('2d');
+let playing = null;
+function curEntry() { return sel[cur]; }
+function drawStatic() {
+  if (playing) return;
+  const e = curEntry() || bank.find(b => b.w === 'abundant') || { w: 'abundant', pos: 'adj', ipa: '/əˈbʌndənt/', pr: 'أَبَنْدَنْت', ar: 'وفير، غزير', ex: 'The garden has abundant flowers in spring.', exar: 'في الحديقة أزهار وفيرة في الربيع.' };
+  const cached = [...clipCache.entries()].find(([k]) => k.startsWith(S.voice + '|' + e.w + '|'));
+  const d = cached ? { w: cached[1].w?.duration, s: cached[1].s?.duration } : { w: 1, s: 2.8 };
+  const o = optsFor(e), p = makePlan(S.style, e, d, o);
+  const t = S.style === 'quiz' ? (p.tEx != null ? p.tEx + 1 : p.tReveal + .8) : S.style === 'dict' ? p.tQ + 1.4 : (p.tEx != null ? p.tEx + 1.6 : p.tPron + .9);
+  drawFrame(ctx, t, e, p, o, null);
+  $('#curLabel').innerHTML = sel.length ? `الكلمة ${cur + 1} من ${sel.length}: <span>${esc(e.w)}</span>` : 'معاينة بكلمة مثال';
+  $('#prev').disabled = cur <= 0; $('#next').disabled = cur >= sel.length - 1;
+}
+function overlay(msg) { const o = $('#ov'); o.hidden = !msg; o.textContent = msg || ''; }
+async function prepare(e, onMsg) {
+  onMsg?.('تجهيز الصوت…');
+  const clips = await getClips(e);
+  const o = optsFor(e), p = makePlan(S.style, e, { w: clips.w?.duration, s: clips.s?.duration }, o);
+  onMsg?.('مزج الموسيقى…');
+  const mix = await renderMix(p, clips, S.music, S.vol);
+  const env = voiceEnvelope(p, clips);
+  return { p, mix, env, o };
+}
+function engineNeeded() { toast('هذه الكلمة تحتاج محرك الصوت. حمّله من تبويب النمط، أو ارفع تسجيلك.'); }
+$('#play').addEventListener('click', async () => {
+  if (playing) return stopPlay();
+  const e = curEntry(); if (!e) return toast('اختر كلمة أولًا');
+  if (!ready(e)) return toast('أكمل المعنى بالعربية أولًا');
+  const ac = new AudioContext(); $('#play').textContent = 'إيقاف';
+  playing = { ac };
+  try {
+    await loadFonts();
+    const r = await prepare(e, overlay); overlay('');
+    if (!playing || playing.ac !== ac) return;
+    const src = ac.createBufferSource(); src.buffer = r.mix; src.connect(ac.destination);
+    const t0 = ac.currentTime + .05; src.start(t0); playing.src = src;
+    const loop = () => {
+      if (!playing || playing.ac !== ac) return;
+      const t = ac.currentTime - t0; drawFrame(ctx, Math.max(0, t), e, r.p, r.o, r.env);
+      if (t < r.p.total) requestAnimationFrame(loop); else stopPlay();
+    };
+    loop();
+  } catch (err) { overlay(''); stopPlay(); if (err?.code === 'engine') engineNeeded(); else { console.error(err); toast('تعذّرت المعاينة'); } }
+});
+function stopPlay() { if (!playing) return; try { playing.src?.stop(); playing.ac.close(); } catch (e) { } playing = null; $('#play').textContent = 'تشغيل المعاينة'; drawStatic(); }
+$('#prev').addEventListener('click', () => { stopPlay(); cur = Math.max(0, cur - 1); renderEditor(); drawStatic(); });
+$('#next').addEventListener('click', () => { stopPlay(); cur = Math.min(sel.length - 1, cur + 1); renderEditor(); drawStatic(); });
+
+// ---------- studio ----------
+function renderEditor() {
+  $('#noSel').hidden = !!sel.length; $('#editor').hidden = !sel.length;
+  const e = curEntry(); if (!e) return;
+  $$('#editor [data-k]').forEach(i => i.value = e[i.dataset.k] ?? '');
+  $('#recW').value = ''; $('#recS').value = '';
+}
+$('#editor').addEventListener('input', ev => {
+  const k = ev.target.dataset?.k, e = curEntry(); if (!k || !e) return;
+  e[k] = ev.target.value; if (k === 'w' || k === 'ex') delete e.a; saveSel(); drawStatic();
+});
+$('#recW').addEventListener('change', ev => { const e = curEntry(); if (e && ev.target.files[0]) { e.userW = ev.target.files[0]; toast('سيُستخدم تسجيلك للكلمة'); } });
+$('#recS').addEventListener('change', ev => { const e = curEntry(); if (e && ev.target.files[0]) { e.userS = ev.target.files[0]; toast('سيُستخدم تسجيلك للجملة'); } });
+$('#recClear').addEventListener('click', () => { const e = curEntry(); if (e) { delete e.userW; delete e.userS; renderEditor(); toast('رجعنا للصوت الآلي'); } });
+
+const POST_TAGS = { daily: '#الحياة_اليومية', emotions: '#المشاعر', personality: '#صفات', work: '#انجليزي_للعمل', money: '#المال', travel: '#السفر', food: '#الطعام', health: '#الصحة', nature: '#الطبيعة', tech: '#تكنولوجيا', study: '#دراسة', relations: '#علاقات', phrasal: '#phrasal_verbs' };
+function makePost(e, style, variant = 0) {
+  const n = (keyOf(e).length + variant) % 4, page = S.page;
+  const wt = '#' + e.w.replace(/[^A-Za-z]+/g, '_').replace(/^_|_$/g, '');
+  const tags = ['#تعلم_الانجليزية', '#EnglishVocabulary', '#نطق', '#كلمة_اليوم', '#انگليزي', '#LearnEnglish', wt].join(' ');
+  if (style === 'dict' || style === 'quiz') {
+    const hooks = [
+      `خلّوا الصوت شغّال 🔊 واسمعوا الكلمة وخمّنوا معناها بالتعليقات 👇`,
+      `🔊 شغّلوا الصوت… تعرفون شنو معنى ${e.w}؟ خمّنوا بالتعليقات 👇`,
+      `تحدّي اليوم 🔥 اسمعوا الكلمة وكتبوا معناها بالتعليقات 👇`,
+      `منو يعرف معنى ${e.w}؟ 🤔 خلّوا الصوت شغّال وخمّنوا 👇`,
+    ];
+    const pin = [`📌 أول جواب صحيح راح أثبّته`, `📌 أول واحد يجاوب صح راح أثبّت تعليقه`, `📌 الجواب الصحيح الأول ينثبت بالتعليقات`, `📌 راح أثبّت أول جواب صحيح`];
+    const share = [`🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, `🤝 دزّوها لصديق وشوفوا منو يعرفها أول`, `🤝 تاگ لصديقك حتى يخمّن وياك`, `🤝 شاركوا المنشور ويه أصدقائكم`];
+    return [hooks[n], '', `🔤 ${e.w}`, '', pin[(n + 1) % 4], share[(n + 2) % 4], `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`, '', tags].join('\n');
+  }
+  // teacher: the meaning is on screen, so ask for a sentence
+  const hooks = [`كلمة اليوم: ${e.w} 👨‍🏫`, `تعرفون هاي الكلمة؟ ${e.w} ✨`, `${e.w} = ${e.ar} 📖`, `تعلّم كلمة جديدة بعشر ثواني ⏱️ ${e.w}`];
+  return [hooks[n], '', `📖 المعنى: ${e.ar}`, `🗣️ النطق: ${e.pr}`, '', `💬 اكتبوا جملة بيها بالتعليقات وأنا أصححها`, `🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`, '', tags].join('\n');
+}
+
+let abort = null;
+async function produce(e) {
+  if (!ready(e)) throw { code: 'incomplete' };
+  const st = $('#mkStatus'), txt = $('#mkText'), bar = $('#mkBar');
+  st.hidden = false; bar.style.width = '0%';
+  const msg = m => txt.textContent = `${e.w}: ${m}`;
+  await loadFonts();
+  const r = await prepare(e, msg);
+  msg('رسم وترميز الفيديو…');
+  const draw = (c, t) => drawFrame(c, t, e, r.p, r.o, r.env);
+  const onP = f => bar.style.width = (f * 100).toFixed(1) + '%';
+  let out;
+  if (exportSupport()) {
+    try { out = await encodeVideo(cv, draw, r.mix, r.p.total, onP, abort?.signal); }
+    catch (err) { if (err?.message === 'cancelled') throw err; if (err?.message !== 'no-codec') console.warn(err); msg('طريقة بديلة (وقت حقيقي)…'); out = await recordVideo(cv, draw, r.mix, r.p.total, onP); }
+  } else { msg('تسجيل الفيديو (وقت حقيقي)…'); out = await recordVideo(cv, draw, r.mix, r.p.total, onP); }
+  used.add(keyOf(e)); store.set('used', [...used]);
+  addResult(e, out, r.p.total);
+  msg(`جاهز ✓ (${out.size}، ${(out.blob.size / 1048576).toFixed(1)} ميجابايت)`);
+}
+async function runMake(list) {
+  if (!list.length) return;
+  abort = new AbortController(); $('#cancel').hidden = false; $('#make').disabled = $('#makeAll').disabled = true; stopPlay();
+  try {
+    for (const e of list) {
+      if (abort.signal.aborted) break;
+      try { cur = sel.indexOf(e); renderEditor(); await produce(e); }
+      catch (err) {
+        if (err?.message === 'cancelled') break;
+        if (err?.code === 'engine') { $('#mkText').textContent = `«${e.w}» تحتاج محرك الصوت: حمّله من تبويب النمط أو ارفع تسجيلك.`; break; }
+        if (err?.code === 'incomplete') { $('#mkText').textContent = `أكمل المعنى بالعربية لكلمة «${e.w}».`; break; }
+        console.error(err); $('#mkText').textContent = `تعذّر إنتاج «${e.w}». جرّب متصفح Chrome المحدّث.`; break;
+      }
+    }
+  } finally { $('#cancel').hidden = true; $('#make').disabled = $('#makeAll').disabled = false; abort = null; drawStatic(); }
+}
+$('#make').addEventListener('click', () => runMake([curEntry()].filter(Boolean)));
+$('#makeAll').addEventListener('click', () => runMake(sel.slice()));
+$('#cancel').addEventListener('click', () => abort?.abort());
+
+function addResult(e, out, dur) {
+  const box = $('#results'); box.querySelector('.empty')?.remove();
+  const url = URL.createObjectURL(out.blob), file = `nutq-${e.w.replace(/[^A-Za-z]+/g, '-').toLowerCase()}-${S.style}.${out.ext}`;
+  const el = document.createElement('div'); el.className = 'res';
+  el.innerHTML = `<video controls playsinline preload="metadata"></video>
+  <div style="display:grid;gap:8px">
+    <h4></h4>
+    <div class="note"></div>
+    <div class="row"><button class="btn main sm" data-a="dl">تنزيل الفيديو</button><button class="btn dark sm" data-a="copy">نسخ المنشور</button><button class="btn sm" data-a="again">صياغة أخرى</button><button class="btn sm" data-a="ai">اكتب بالذكاء الاصطناعي</button></div>
+    <textarea aria-label="نص المنشور"></textarea>
+  </div>`;
+  el.querySelector('video').src = url;
+  el.querySelector('h4').textContent = e.w;
+  el.querySelector('.note').textContent = `${STYLES[S.style].name} · ${dur.toFixed(1)} ثانية · ${out.ext.toUpperCase()} ${out.size}${out.ext !== 'mp4' ? ' — فيسبوك يقبل هذه الصيغة أيضًا' : ''}`;
+  const ta = el.querySelector('textarea'); let variant = 0; const style = S.style;
+  ta.value = makePost(e, style);
+  el.addEventListener('click', async ev => {
+    const a = ev.target.closest('[data-a]')?.dataset.a; if (!a) return;
+    if (a === 'dl') {
+      if (!downloads) return toast('التنزيل غير متاح هنا. افتح الرابط في متصفح Chrome على claude.ai.');
+      try { await downloads.save({ filename: file, data: out.blob }); toast('تم حفظ الفيديو'); }
+      catch (err) { toast(err?.code === 'declined' ? 'أُلغي التنزيل' : err?.code === 'host_unavailable' ? 'افتح الرابط في متصفح Chrome لتنزيل الفيديو.' : 'تعذّر التنزيل، حاول مرة أخرى.'); }
+    } else if (a === 'copy') {
+      try { await navigator.clipboard.writeText(ta.value); toast('نُسخ المنشور'); } catch (err) { ta.select(); toast('حدّد النص وانسخه يدويًا'); }
+    } else if (a === 'again') { variant++; ta.value = makePost(e, style, variant); }
+    else if (a === 'ai') {
+      if (!sample) return toast('الذكاء الاصطناعي غير متاح هنا.');
+      const btn = ev.target; btn.disabled = true; const old = ta.value; ta.value = 'Claude يكتب…';
+      try {
+        await sample(`Write a Facebook post caption for a short vocabulary Reel on an Arabic–English page called "${S.page}". Write it in Iraqi Arabic dialect (e.g. خلّوا، شنو، ويه، راح).
+Word: ${e.w}.${style === 'teacher' ? ` The video shows the meaning (${e.ar}), so ask followers to write a sentence using the word.` : ` The video only pronounces the word; it is a guess-the-meaning challenge, so NEVER write or hint at the meaning (${e.ar}) anywhere in the post.`}
+Structure: a first line telling people to keep the sound on and guess the meaning in the comments, the word itself, a line saying the first correct answer will be pinned, a line asking to share with a friend, a line asking to follow the page for a new word every day, then 6–8 hashtags including #تعلم_الانجليزية and #EnglishVocabulary.
+Use a few emojis at line starts. Keep it under 70 words. Never mention any book, author or source. Reply with the post text only.`, { cache: false, onText: ({ text }) => ta.value = text });
+      } catch (err) { ta.value = old; toast(aiError(err)); }
+      btn.disabled = false;
+    }
+  });
+  box.prepend(el);
+}
+
+// ---------- boot ----------
+async function boot() {
+  renderLevels(); renderStyle(); renderCount(); route();
+  loadFonts().then(drawStatic);
+  try { bank = await (await fetch('data/bank.json')).json(); } catch (e) { bank = []; toast('تعذّر تحميل بنك الكلمات'); }
+  if (sel.length) sel = sel.map(e => { const b = bank.find(x => keyOf(x) === keyOf(e) && x.ex === e.ex); return b && !e.a ? { ...e, a: b.a } : e; });
+  $('#sugBank').click(); drawStatic(); engineUI();
+  const use = window.claude?.use;
+  if (use) {
+    use('sample').then(s => { sample = s; if (!s) { $('#sugAI').hidden = true; $('#addAI').hidden = true; } }).catch(() => { });
+    use('downloads').then(d => downloads = d).catch(() => { });
+  } else { $('#sugAI').hidden = true; $('#addAI').hidden = true; }
+}
+boot();
+}
