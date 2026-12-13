@@ -9,7 +9,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.io.FileInputStream
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.Manifest
+import android.content.pm.PackageManager
 import android.os.Environment
 import android.provider.MediaStore
 import android.speech.tts.TextToSpeech
@@ -73,6 +76,8 @@ class MainActivity : ComponentActivity() {
 
         web = WebView(this)
         setContentView(web)
+        // keep the web engine at full priority even when the app is in the background (video production)
+        web.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
         with(web.settings) {
             javaScriptEnabled = true
             domStorageEnabled = true
@@ -122,7 +127,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) { super.onSaveInstanceState(outState); web.saveState(outState) }
 
-    override fun onDestroy() { tts?.shutdown(); web.destroy(); super.onDestroy() }
+    @Volatile private var visible = false
+    @Volatile private var working = false
+    override fun onStart() { super.onStart(); visible = true }
+    override fun onStop() { visible = false; super.onStop() }
+
+    override fun onDestroy() { runCatching { stopService(Intent(this, WorkService::class.java)) }; tts?.shutdown(); web.destroy(); super.onDestroy() }
 
     /** Serves assets with the right MIME types (JavaScript modules need text/javascript). */
     // ---------- over-the-air updates of the web app (no reinstall) ----------
@@ -217,6 +227,23 @@ class MainActivity : ComponentActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun hasModel(): Boolean = false
+
+        /** Video production started / progressed / ended: keeps the app running in the background with a notification. */
+        @JavascriptInterface fun work(on: Boolean, pct: Int, text: String) {
+            val ctx = this@MainActivity
+            if (on) {
+                if (!working) {
+                    working = true
+                    if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
+                        runOnUiThread { requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3) }
+                    runCatching { startForegroundService(Intent(ctx, WorkService::class.java).putExtra("pct", pct).putExtra("text", text)) }
+                } else WorkService.update(ctx, pct, text)
+            } else {
+                working = false
+                runCatching { stopService(Intent(ctx, WorkService::class.java)) }
+                if (!visible && text.isNotBlank()) WorkService.done(ctx, text)
+            }
+        }
 
         @JavascriptInterface fun tts(id: String, text: String, lang: String) {
             runOnUiThread {

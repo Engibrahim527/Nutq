@@ -669,6 +669,9 @@ async function pickAudio() {
   return null;
 }
 // draw(ctx, t) renders one frame. Returns {blob, ext, mime}
+// yield to the browser without timers: setTimeout is slowed to ~1/s when the app is in the background,
+// a MessageChannel message is not, so production keeps full speed when the user leaves the app
+const yieldNow = () => new Promise(r => { const c = new MessageChannel(); c.port1.onmessage = () => { c.port1.close(); r(); }; c.port2.postMessage(0); });
 export async function encodeVideo(canvas, draw, mixBuf, total, onProgress, signal) {
   let w = W, h = H, v = await pickVideo(w, h);
   if (!v) { w = 720; h = 1280; v = await pickVideo(w, h); }
@@ -703,8 +706,8 @@ export async function encodeVideo(canvas, draw, mixBuf, total, onProgress, signa
     if (sctx) sctx.drawImage(canvas, 0, 0, w, h);
     const vf = new VideoFrame(src, { timestamp: Math.round(f * 1e6 / FPS), duration: Math.round(1e6 / FPS) });
     ve.encode(vf, { keyFrame: f % (FPS * 2) === 0 }); vf.close();
-    while (ve.encodeQueueSize > 6) await new Promise(r => setTimeout(r, 4));
-    if (f % 5 === 0) { onProgress?.(f / frames); await new Promise(r => setTimeout(r, 0)); }
+    while (ve.encodeQueueSize > 6) await ('ondequeue' in ve ? Promise.race([new Promise(r => ve.addEventListener('dequeue', r, { once: true })), new Promise(r => setTimeout(r, 50))]) : yieldNow());
+    if (f % 5 === 0) { onProgress?.(f / frames); await yieldNow(); }
   }
   await ve.flush(); await ae.flush(); if (err) throw err;
   muxer.finalize(); ve.close(); ae.close();

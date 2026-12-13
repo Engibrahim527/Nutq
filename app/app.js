@@ -457,7 +457,7 @@ async function produce(e) {
   const draw = (c, t) => drawFrame(c, t, e, r.p, r.o, r.env);
   const rec = async () => { const v = S.style === 'c_duo' ? bgVid : null; if (v) { v.loop = true; v.currentTime = 0; await v.play().catch(() => { }); } try { return await recordVideo(cv, draw, r.mix, r.p.total, onP); } finally { v?.pause(); } };
   const drawSeek = bgVid && S.style === 'c_duo' ? async (c, t) => { await seekVid(bgVid, t); draw(c, t); } : draw;
-  const onP = f => bar.style.width = (f * 100).toFixed(1) + '%';
+  const onP = f => { bar.style.width = (f * 100).toFixed(1) + '%'; nativeWork(f, e.w); };
   let out;
   if (exportSupport()) {
     try { out = await encodeVideo(cv, drawSeek, r.mix, r.p.total, onP, abort?.signal); }
@@ -467,13 +467,22 @@ async function produce(e) {
   addResult(e, out, r.p.total);
   msg(`جاهز ✓ (${out.size}، ${(out.blob.size / 1048576).toFixed(1)} ميجابايت)`);
 }
+// tell the Android app a video is being made, so it keeps running (with a notification) when the user leaves
+let workLast = -1, workN = '';
+function nativeWork(f, w) {
+  if (!NATIVE?.work) return; const pct = Math.round(f * 100); if (pct === workLast) return; workLast = pct;
+  try { NATIVE.work(true, pct, `جارٍ إنتاج ${workN}«${w}»… ${pct}%`); } catch (e) { }
+}
 async function runMake(list) {
   if (!list.length) return;
+  let made = 0; workLast = -1;
+  try { NATIVE?.work?.(true, 0, 'جارٍ إنتاج الفيديو…'); } catch (e) { }
   abort = new AbortController(); $('#cancel').hidden = false; $('#make').disabled = $('#makeAll').disabled = true; stopPlay();
   try {
     for (const e of list) {
       if (abort.signal.aborted) break;
-      try { if (!e.duo) { cur = sel.indexOf(e); renderEditor(); } await produce(e); }
+      workN = list.length > 1 ? `${made + 1}/${list.length} ` : '';
+      try { if (!e.duo) { cur = sel.indexOf(e); renderEditor(); } await produce(e); made++; }
       catch (err) {
         if (err?.message === 'cancelled') break;
         if (err?.code === 'engine') { $('#mkText').textContent = `«${e.w}» تحتاج محرك الصوت: حمّله من تبويب النمط أو ارفع تسجيلك.`; break; }
@@ -481,7 +490,10 @@ async function runMake(list) {
         console.error(err); $('#mkText').textContent = `تعذّر إنتاج «${e.w}». جرّب متصفح Chrome المحدّث.`; break;
       }
     }
-  } finally { $('#cancel').hidden = true; $('#make').disabled = $('#makeAll').disabled = false; abort = null; drawStatic(); }
+  } finally {
+    $('#cancel').hidden = true; $('#make').disabled = $('#makeAll').disabled = false; abort = null; drawStatic();
+    try { NATIVE?.work?.(false, 100, made ? (made > 1 ? `جاهزة ${made} فيديوهات ✓ افتح التطبيق للحفظ والنشر` : 'الفيديو جاهز ✓ افتح التطبيق للحفظ والنشر') : ''); } catch (e) { }
+  }
 }
 $('#make').addEventListener('click', () => runMake(S.style === 'c_duo' ? (sel.length ? [duoEntry(duoGroups()[Math.floor(cur / DUO_MAX)])] : []) : [curEntry()].filter(Boolean)));
 $('#makeAll').addEventListener('click', () => runMake(S.style === 'c_duo' ? duoGroups().map(duoEntry) : sel.slice()));
