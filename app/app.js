@@ -3,7 +3,7 @@ import { W, H, FPS, THEMES, BOARDS, MUSIC, POS_AR, loadFonts, makePlan, drawFram
 import * as tts from './tts.js';
 import { STYLE10, NEED_S, tfClaim } from './styles10.js';
 import { STYLE2, NEED2, DUO_MAX, meaning1 } from './styles2.js';
-import { CAST, CAST_IDS } from './chars.js';
+import { CAST, CAST_IDS, loadCast } from './chars.js';
 import { STYLE3, NEED3, SET_N, pickSet } from './styles3.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -168,10 +168,10 @@ $('#themes').addEventListener('click', e => { const b = e.target.closest('[data-
 $('#board').innerHTML = Object.entries(BOARDS).map(([k, b]) => `<option value="${k}">${b.name}</option>`).join('');
 $('#voice').innerHTML = Object.entries(tts.VOICES).map(([k, v]) => `<option value="${k}">${v.name}${k === 'af_heart' || k === 'am_michael' ? ' — جاهز فورًا لكلمات البنك' : ''}</option>`).join('');
 $('#music').innerHTML = Object.entries(MUSIC).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
-for (const id of ['board', 'teacher', 'voice', 'music', 'dialect']) { $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
+for (const id of ['board', 'teacher', 'voice', 'music', 'dialect']) { $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); loadCast([S[id]]).then(drawStatic).catch(() => { }); }); }
 $('#vol').value = S.vol; $('#vol').addEventListener('input', e => { S.vol = +e.target.value; save(); });
 for (const id of ['example', 'shot2', 'guess']) { $('#' + id).checked = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.checked; save(); drawStatic(); }); }
-for (const id of ['duoA', 'duoB']) { $('#' + id).innerHTML = CAST_IDS.map(k => `<option value="${k}">${CAST[k].name}</option>`).join(''); $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); }); }
+for (const id of ['duoA', 'duoB']) { $('#' + id).innerHTML = CAST_IDS.map(k => `<option value="${k}">${CAST[k].name}</option>`).join(''); $('#' + id).value = S[id]; $('#' + id).addEventListener('change', e => { S[id] = e.target.value; save(); drawStatic(); loadCast([S[id]]).then(drawStatic).catch(() => { }); }); }
 $('#bgFile').addEventListener('change', async ev => {
   const f = ev.target.files[0]; if (!f) return; ev.target.value = '';
   if (f.type.startsWith('video/')) {
@@ -254,6 +254,7 @@ async function rateBuf(buf, r) {
 }
 async function duoClips(e) {
   const list = e.list, out = {}, A = CAST[S.duoA] || CAST.omar, B = CAST[S.duoB] || CAST.bolbol;
+  await loadCast([S.duoA, S.duoB]).catch(() => { });
   const k = ['duo', S.duoA, S.duoB, ...list.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
   // natural neural voices, no pitch tricks: the asker's Arabic voice matches its gender
   out.ma = await duoLine(A.g === 'f' ? 'ma' : 'ma_m', 0) || await duoLine('ma', 0) || await nativeSynth('ما معنى كلمة', 'ar');
@@ -562,6 +563,7 @@ Use a few emojis at line starts. Keep it under 70 words. Never mention any book,
 async function boot() {
   renderLevels(); renderStyle(); renderCount(); route();
   loadFonts().then(drawStatic);
+  loadCast([S.duoA, S.duoB]).then(drawStatic).catch(() => { });
   try { bank = await (await fetch('data/bank.json')).json(); } catch (e) { bank = []; toast('تعذّر تحميل بنك الكلمات'); }
   fetch('data/exclude.json').then(r => r.json()).then(a => exclude = new Set(a)).catch(() => { });
   if (sel.length) sel = sel.map(e => { const b = bank.find(x => keyOf(x) === keyOf(e) && x.ex === e.ex); return b && !e.a ? { ...e, a: b.a } : e; });

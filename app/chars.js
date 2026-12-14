@@ -470,23 +470,48 @@ const santa = {
 };
 
 // rate: how the voice is played for this character (lower = deeper and a little slower, higher = cuter)
+
+// ---------- real-looking people (photos): closed mouth + open mouth, animated in code ----------
+const PH = {};
+function photoLoad(id) {
+  if (PH[id]) return PH[id].p;
+  const ld = src => new Promise((res, rej) => { const im = new Image(); im.onload = () => res(im); im.onerror = rej; im.src = src; });
+  const e = PH[id] = { c: null, o: null };
+  e.p = Promise.all([ld(`data/cast/${id}.webp`), ld(`data/cast/${id}_o.webp`)]).then(([c, o]) => { e.c = c; e.o = o; return e; }).catch(err => { delete PH[id]; throw err; });
+  return e.p;
+}
+function photo(id) {
+  return (ctx, x, y, s, st) => {
+    const e = PH[id]; if (!e?.c) { photoLoad(id).catch(() => { }); return; }
+    const k = s * 760 / 980, w = e.c.width * k, h = e.c.height * k, seed = st.seed || 0;
+    const breath = 1 + .009 * Math.sin(st.t * 2.3 + seed), bob = -st.talk * 7 - Math.abs(Math.sin(st.t * 8)) * st.talk * 5;
+    const lean = st.side * (.022 * st.gest + .012 * st.talk) + Math.sin(st.t * 1.2 + seed) * .006 - st.think * st.side * .02;
+    ctx.save(); ctx.translate(x, y);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w * .55); g.addColorStop(0, 'rgba(0,0,0,.35)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.save(); ctx.scale(1, .16); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, w * .55, 0, 7); ctx.fill(); ctx.restore();
+    ctx.translate(0, bob); ctx.rotate(lean); ctx.scale(1, breath);
+    ctx.drawImage(st.talk > .28 ? e.o : e.c, -w / 2, -h + 18 * k, w, h);
+    ctx.restore();
+  };
+}
+export const loadCast = ids => Promise.all(ids.filter(id => CAST[id]?.photo).map(photoLoad));
+
 // rate: cartoon speed of the English word (1 = natural). g: m/f picks the male or female Arabic voice.
 const pd = c => (ctx, x, y, s, st) => person(ctx, x, y, s, st, c);
 export const CAST = {
-  sherlock: { name: 'شيرلوك هولمز', en: 'bm_george', g: 'm', rate: 1, h: 1, draw: pd(sherlock) },
-  watson: { name: 'الدكتور واطسن', en: 'bm_george', g: 'm', rate: 1, h: .97, draw: pd(watson) },
-  shakespeare: { name: 'شكسبير', en: 'bm_george', g: 'm', rate: 1, h: 1, draw: pd(shakespeare) },
-  newton: { name: 'إسحاق نيوتن', en: 'bm_george', g: 'm', rate: 1, h: 1, draw: pd(newton) },
-  alice: { name: 'أليس', en: 'bf_emma', g: 'f', rate: 1, h: .88, draw: pd(alice) },
-  hatter: { name: 'صانع القبعات', en: 'bm_george', g: 'm', rate: 1, h: .9, draw: pd(hatter) },
-  robin: { name: 'روبن هود', en: 'am_michael', g: 'm', rate: 1, h: 1, draw: pd(robin) },
-  redhood: { name: 'ذات الرداء الأحمر', en: 'af_heart', g: 'f', rate: 1, h: .86, draw: pd(redhood) },
-  dracula: { name: 'دراكولا', en: 'am_michael', g: 'm', rate: 1, h: 1, draw: pd(dracula) },
-  merlin: { name: 'الساحر ميرلين', en: 'bm_george', g: 'm', rate: 1, h: .95, draw: pd(merlin) },
-  dorothy: { name: 'دوروثي', en: 'af_heart', g: 'f', rate: 1, h: .87, draw: pd(dorothy) },
-  tinman: { name: 'رجل الصفيح', en: 'am_michael', g: 'm', rate: 1, h: 1, draw: pd(tinman) },
-  cleopatra: { name: 'كليوباترا', en: 'bf_emma', g: 'f', rate: 1, h: .97, draw: pd(cleopatra) },
-  santa: { name: 'سانتا كلوز', en: 'am_michael', g: 'm', rate: 1, h: 1, draw: pd(santa) },
+  sherlock: { name: 'شيرلوك هولمز', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('sherlock') },
+  watson: { name: 'الدكتور واطسن', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('watson') },
+  shakespeare: { name: 'شكسبير', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('shakespeare') },
+  newton: { name: 'إسحاق نيوتن', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('newton') },
+  alice: { name: 'أليس', en: 'bf_emma', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('alice') },
+  hatter: { name: 'صانع القبعات', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('hatter') },
+  robin: { name: 'روبن هود', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('robin') },
+  redhood: { name: 'ذات الرداء الأحمر', en: 'af_heart', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('redhood') },
+  dracula: { name: 'دراكولا', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('dracula') },
+  merlin: { name: 'الساحر ميرلين', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('merlin') },
+  dorothy: { name: 'دوروثي', en: 'af_heart', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('dorothy') },
+  tinman: { name: 'رجل الصفيح', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('tinman') },
+  cleopatra: { name: 'كليوباترا', en: 'bf_emma', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('cleopatra') },
+  santa: { name: 'سانتا كلوز', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('santa') },
   omar: { name: 'عمر', en: 'am_michael', g: 'm', rate: 1, h: 1, draw: pd(omar) },
   layla: { name: 'ليلى', en: 'af_heart', g: 'f', rate: 1, h: 1, draw: pd(layla) },
   mishmish: { name: 'مشمش', en: 'af_heart', g: 'f', rate: 1, h: .86, draw: cat },
