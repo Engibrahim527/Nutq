@@ -44,10 +44,16 @@ html,body{margin:0;height:100%;background:#05040C;overflow:hidden;font-family:"C
 .opt.ok{background:linear-gradient(135deg,#1FAE5B,#2ECC71);border-color:#7CFFB2;transform:scale(1.04);box-shadow:0 0 50px rgba(46,204,113,.6)}
 .opt.no{opacity:.35}
 .reveal .opt .c{opacity:1}
+.reveal #timer,.reveal #tInfo{visibility:hidden}
+#tip .aitip{position:relative;z-index:3}
 #letters{position:absolute;top:740px;left:40px;right:40px;display:flex;flex-wrap:wrap;justify-content:center;gap:14px;direction:ltr;--tw:104px}
 #letters span{width:var(--tw);height:120px;border-radius:22px;background:rgba(255,255,255,.1);border:3px solid rgba(255,255,255,.2);display:grid;place-items:center;font:800 calc(var(--tw)*.6) "Poppins";text-transform:lowercase}
 #letters span.hint{background:#FFD84D;color:#1A1030}
 #letters.solved span{background:#2ECC71;border-color:#7CFFB2;color:#fff}
+#hot{position:absolute;top:262px;left:50%;transform:translateX(-50%);background:linear-gradient(90deg,#FF6A00,#FE2C55);color:#fff;font:900 36px "Cairo";padding:10px 28px;border-radius:40px;white-space:nowrap;box-shadow:0 8px 30px rgba(254,44,85,.5);z-index:4;animation:hotp 1s ease-in-out infinite alternate}
+@keyframes hotp{to{transform:translateX(-50%) scale(1.05)}}
+.aitip{margin-top:8px;font:700 30px/1.4 "Cairo";color:#fff;background:rgba(124,77,255,.28);border-radius:18px;padding:8px 16px}
+.ai-g{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.ai-stat{font-size:14px;font-weight:700}
 #tip{position:absolute;top:1060px;left:60px;right:60px;text-align:center;font:800 40px "Cairo";color:#FFD84D}
 /* timer */
 #timer{position:absolute;top:1120px;left:60px;right:60px;height:44px;border-radius:22px;background:rgba(255,255,255,.12);overflow:hidden}
@@ -115,6 +121,7 @@ html,body{margin:0;height:100%;background:#05040C;overflow:hidden;font-family:"C
     <div class="chip" id="round">الجولة 1</div>
   </div>
   <div id="mode"><span class="t"><span id="modeT">شنو معنى الكلمة؟</span><span id="mult" hidden>×2</span></span></div>
+  <div id="hot" hidden></div>
   <div id="card">
     <div id="qLabel">اكتب رقم الجواب بالتعليقات</div>
     <div id="qMain" class="en">ready</div>
@@ -182,6 +189,16 @@ html,body{margin:0;height:100%;background:#05040C;overflow:hidden;font-family:"C
     <button class="btn y" id="bGift">اشكر على هدية</button>
     <button class="btn" id="bFollow">اشكر على متابعة</button>
   </div>
+
+  <h4>التفاعل</h4>
+  <div class="g">
+    <label><input type="checkbox" id="sAsk" checked style="flex:none;min-width:0;min-height:0"> جاوب أسئلة المتابعين «شنو معنى …؟»</label>
+    <label><input type="checkbox" id="sHot" checked style="flex:none;min-width:0;min-height:0"> الكرسي الساخن كل 4 جولات</label>
+    <label><input type="checkbox" id="sAiTip" checked style="flex:none;min-width:0;min-height:0"> معلومة ذكية بعد كل جولة (تحتاج مفتاح AI)</label>
+  </div>
+  <h4>🤖 الذكاء الاصطناعي (اختياري)</h4>
+  <p class="note">بدون مفتاح: البث يجاوب من بنك الكلمات فقط. مع مفتاح: يجاوب عن أي كلمة يسألون عنها، ويضيف معلومة تساعد على الحفظ بعد كل جولة. المفتاح نفسه المحفوظ في الاستوديو.</p>
+  <div id="aiBox"></div>
 
   <h4>إعدادات اللعبة</h4>
   <div class="g">

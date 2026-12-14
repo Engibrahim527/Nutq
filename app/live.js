@@ -1,10 +1,11 @@
 // Nutq LIVE studio — an interactive vocabulary game show for TikTok LIVE (phone screen-share).
 // Viewers answer in the comments; comments, gifts, likes and follows arrive automatically through
 // Euler Stream's TikTok LIVE WebSocket (free plan), and every action also has a manual host button.
+import * as AI from './ai.js';
 const $ = s => document.querySelector(s);
 const NATIVE = window.NutqAndroid || null;
 const store = { get(k, d) { try { const v = localStorage.getItem('nutq.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } }, set(k, v) { try { localStorage.setItem('nutq.' + k, JSON.stringify(v)); } catch (e) { } } };
-const L = Object.assign({ uid: '', key: '', mode: 'mix', level: 'all', time: 20, goal: 500, voice: true, music: true, names: false, page: store.get('settings', {}).page || 'نُطق | Nutq' }, store.get('live', {}));
+const L = Object.assign({ uid: '', key: '', mode: 'mix', level: 'all', time: 20, goal: 500, voice: true, music: true, names: false, askQ: true, hot: true, aiTip: true, page: store.get('settings', {}).page || 'نُطق | Nutq' }, store.get('live', {}));
 const saveL = () => store.set('live', L);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
@@ -91,10 +92,21 @@ function addPts(id, name, av, n, why) {
   s.name = name || s.name; if (av) s.av = av; s.pts += n; saveScores(); renderBoard();
   if (why) feed(`${name} +${n} ${why}`);
 }
+// who is most active: comments, likes, gifts, follows and shares (not only right answers)
+const act = {};
+function touch(u, w) { if (!u?.id) return; const a = act[u.id] || (act[u.id] = { name: u.name, av: '', n: 0, last: 0 }); a.name = u.name || a.name; if (u.av) a.av = u.av; a.n += w; a.last = Date.now(); }
+const actRanked = () => Object.entries(act).sort((a, b) => b[1].n - a[1].n);
+let boardView = 0;
 function ranked() { return Object.entries(scores).sort((a, b) => b[1].pts - a[1].pts); }
 const medal = i => ['🥇', '🥈', '🥉', '4', '5'][i];
 const avImg = s => s.av ? `<img class="av" src="${esc(s.av)}" alt="" referrerpolicy="no-referrer" onerror="this.remove()">` : '';
 function renderBoard() {
+  if (boardView === 1 && actRanked().length >= 2) {
+    $('#board h3').textContent = '🔥 الأكثر تفاعلًا';
+    $('#bList').innerHTML = actRanked().slice(0, 5).map(([id, a], i) => `<div class="row"><span class="m">${medal(i)}</span>${avImg(a)}<span class="nm">${esc(a.name)}</span><span class="pt">${Math.round(a.n)} ⚡</span></div>`).join('');
+    return;
+  }
+  $('#board h3').textContent = 'الأبطال';
   const r = ranked().slice(0, 5);
   $('#bList').innerHTML = r.length ? r.map(([id, s], i) => `<div class="row"><span class="m">${medal(i)}</span>${avImg(s)}<span class="nm">${esc(s.name)}${s.streak >= 3 ? ' 🔥' + s.streak : ''}</span><span class="pt">${s.pts}</span></div>`).join('') : `<div class="row" style="opacity:.7">أول جواب صحيح يتصدّر هنا!</div>`;
 }
@@ -141,6 +153,7 @@ function makeQ(mode) {
 }
 
 // ---------- the round loop ----------
+let hot = null, aiTip = null;
 let Q = null, phase = 'idle', paused = false, roundNo = 0, mult = 1, nextMult = 1, answers = new Map(), solvedBy = null, tEnd = 0, timerId = null, revealNow = null, modeIdx = 0;
 const MIX = ['mcq', 'rev', 'mcq', 'tf', 'spell', 'mcq', 'rev', 'listen'];
 function chooseMode() { if (L.mode !== 'mix') return L.mode; return MIX[modeIdx++ % MIX.length]; }
@@ -158,9 +171,15 @@ async function round() {
   roundNo++; $('#round').textContent = 'الجولة ' + roundNo;
   mult = nextMult; nextMult = 1;
   const mode = chooseMode(); Q = makeQ(mode); answers = new Map(); solvedBy = null; phase = 'intro';
+  // the hot seat: every 4th round one active viewer gets a personal challenge for a big bonus
+  hot = null;
+  if (L.hot && roundNo % 4 === 0) { const live = Object.entries(act).filter(([, a]) => Date.now() - a.last < 240000); if (live.length) { const [id, a] = pick(live); hot = { id, name: a.name }; } }
+  aiTip = null; if (L.aiTip && AI.on()) { const e = Q.e; aiTip = AI.ask(`In ONE short sentence of simple Iraqi Arabic (at most 16 words), give a fun, memorable tip to remember the English word "${e.w}" (meaning: ${meaning1(e.ar)}). You may write the English word itself; no other English. No quotes, no emojis.`, { maxTokens: 400 }).then(t => t.split('\n')[0].replace(/^["«]|["»]$/g, '').slice(0, 120)).catch(err => { log('AI: ' + AI.errText(err)); return null; }); }
   showWinners(false); const card = $('#card'); card.classList.remove('pop'); void card.offsetWidth; card.classList.add('pop');
   $('#stage').classList.remove('reveal');
-  setMode(MODES[mode]); if (mult > 1) alertBox('gold', `جولة ×${mult}`, 'النقاط مضاعفة بهذه الجولة!', 2500, SFX.gold);
+  setMode(MODES[mode]);
+  $('#hot').hidden = !hot; if (hot) { $('#hot').textContent = `🔥 الكرسي الساخن: ${hot.name} — جاوب صح وخذ +25`; alertBox('gold', `🔥 الكرسي الساخن: ${hot.name}`, 'هذا السؤال إلك! جاوب صح وتاخذ +25 نقطة', 3500, SFX.gold); if (L.names) sayText('الكرسي الساخن إلى ' + hot.name); }
+  if (mult > 1) alertBox('gold', `جولة ×${mult}`, 'النقاط مضاعفة بهذه الجولة!', 2500, SFX.gold);
   SFX.start();
   renderQ();
   // speak (not for reverse mode: there the word is the answer)
@@ -218,8 +237,10 @@ async function reveal() {
   $('#qSub').innerHTML = `<span class="en">${esc(e.w)}</span> = <b style="color:#FFD84D">${esc(e.ar)}</b>`;
   $('#tip').innerHTML = e.ex ? `<span class="en" dir="ltr">${esc(e.ex)}</span>` : '';
   $('#wList').innerHTML = winners.length ? winners.slice(0, 3).map(([id, a], i) => `<div class="row"><span class="m">${medal(i)}</span>${avImg(a)}<span class="nm">${esc(a.name)}</span><span class="pt">+${(q.opts ? [10, 8, 6][i] : i ? 5 : 15) * mult}</span></div>`).join('') + (winners.length > 3 ? `<div class="row" style="opacity:.8;font-size:32px">و ${winners.length - 3} آخرين جاوبوا صح 👏</div>` : '') : `<div class="row" style="opacity:.85">ولا أحد جاوب صح… الجولة الجاية إلك! 💪</div>`;
+  if (aiTip) { const t = await Promise.race([aiTip, sleep(1500).then(() => null)]); if (t && Q === q) $('#tip').innerHTML += `<div class="aitip">💡 ${esc(t)}</div>`; }
   showWinners(true);
   if (winners.length) { SFX.win(); confetti(110); }
+  if (hot) { $('#hot').hidden = true; const a = answers.get(hot.id), ok = a && (q.opts ? a.v === q.ans : a.ok); if (ok) { addPts(hot.id, hot.name, a.av, 25 * mult); alertBox('gold', `🔥 ${hot.name} نجح بالكرسي الساخن!`, `+${25 * mult} نقطة 👏`, 4000, SFX.gold); confetti(200, true); } else feed(`🔥 ${hot.name}: حظ أوفر بالكرسي الساخن! الجاية إلك 💪`); }
   await sayWord(e); await sleep(250); await sayMeaning(e);
   if (L.names && winners.length) await sayText('مبروك ' + winners[0][1].name);
   await sleep(4200);
@@ -230,7 +251,8 @@ async function reveal() {
 const AR_DIG = { '٠': '0', '١': '1', '٢': '2', '٣': '3', '٤': '4', '٥': '5', '٦': '6', '٧': '7', '٨': '8', '٩': '9', '۰': '0', '۱': '1', '۲': '2', '۳': '3', '۴': '4', '۵': '5', '۶': '6', '۷': '7', '۸': '8', '۹': '9' };
 function onComment(u, text) {
   text = String(text || '').replace(/[٠-٩۰-۹]/g, c => AR_DIG[c]).trim(); if (!text) return;
-  const { id, name, av } = u;
+  const { id, name, av } = u; touch(u, 1);
+  const asked = askedWord(text); if (asked) return askMeaning(u, asked);
   if (/^(!?نقاطي|!?points|!?score)$/i.test(text)) { const r = ranked(), i = r.findIndex(([k]) => k === id); feed(i < 0 ? `${name}: ما عندك نقاط بعد — جاوب الجاية!` : `${name}: ${r[i][1].pts} نقطة · المركز ${i + 1}`); return; }
   if (phase !== 'open' || !Q) return;
   if (Q.opts) {
@@ -255,7 +277,38 @@ function onComment(u, text) {
     }
   }
 }
+// a viewer asks «شنو معنى X؟» / «what does X mean»: answer from the word bank, else from the AI (if a key is set)
+function askedWord(text) {
+  const t = text.trim(); let m;
+  if ((m = t.match(/^(?:شنو|شو|ما|ايش|إيش|وش|شنهو)?\s*(?:معنى|معني|معنا|ترجمة|ترجمه)\s+(?:كلمة|كلمه)?\s*([A-Za-z][A-Za-z' -]{1,30}?)\s*[؟?!.]*$/))) return m[1];
+  if ((m = t.match(/^([A-Za-z][A-Za-z' -]{1,30}?)\s+(?:شنو|شو|ما)?\s*(?:معناها|معناه|يعني|معنى)\s*[؟?!.]*$/))) return m[1];
+  if ((m = t.match(/^(?:what does|what's the meaning of|meaning of|translate)\s+([a-z' -]{2,30}?)(?:\s+mean)?\s*\??$/i))) return m[1];
+  return null;
+}
+const askQ = [], askLast = new Map(); let askBusy = false;
+async function askMeaning(u, raw) {
+  if (!L.askQ) return;
+  const w = raw.toLowerCase().trim().replace(/\s+/g, ' ');
+  if (Q && phase !== 'reveal' && (w === Q.e.w.toLowerCase() || (Q.word && w === Q.word))) { feed(`${u.name}: ما نكشف الجواب هسّه 😉 انتظر الحل`); return; }
+  if (Date.now() - (askLast.get(u.id) || 0) < 30000 || askQ.length >= 4) return;
+  askLast.set(u.id, Date.now()); askQ.push({ u, w }); if (!askBusy) nextAsk();
+}
+async function nextAsk() {
+  const it = askQ.shift(); if (!it) { askBusy = false; return; } askBusy = true;
+  const { u, w } = it; let e = bank.find(b => b.w.toLowerCase() === w), viaAI = false;
+  if (!e && AI.on()) {
+    try {
+      const j = AI.parseJSON(await AI.ask(`A viewer of an English-vocabulary live stream for Arabic speakers asked the meaning of "${w}". If it is a real English word or phrase, reply with JSON {"w": the word correctly spelled, "ar": its common Arabic meaning in 1–4 words, "pr": its pronunciation written in Arabic letters}. If it is not English or is offensive, reply {"w": ""}. Reply with JSON only.`, { maxTokens: 300 }));
+      if (j?.w && j?.ar) { e = { w: String(j.w).slice(0, 30), ar: String(j.ar).slice(0, 40), pr: String(j.pr || '').slice(0, 30) }; viaAI = true; }
+    } catch (err) { log('AI: ' + AI.errText(err)); }
+  }
+  if (!e) { feed(`${u.name}: «${w}» مو موجودة عندي هسّه — اكتبها وراح أسويلك عليها فيديو 😉`); await sleep(1500); return nextAsk(); }
+  alertBox('info', `❓ ${u.name} سأل: ${e.w}`, `${e.w} = ${meaning1(e.ar)}${e.pr ? '  ·  تُنطق: ' + e.pr : ''}`, 5500, SFX.pop);
+  if (L.voice && phase !== 'intro') { if (!viaAI && e.a) { await sayWord(e); await sleep(200); await sayMeaning(e); } else await sayText(meaning1(e.ar)); }
+  await sleep(4500); nextAsk();
+}
 function onGift(u, gift, diamonds, count) {
+  touch(u, 5);
   const total = Math.max(1, diamonds || 1) * Math.max(1, count || 1), gp = Math.min(200, Math.max(5, total * 2));
   addPts(u.id, u.name, u.av, gp);
   let note = `${gp} نقطة إضافية`;
@@ -266,14 +319,15 @@ function onGift(u, gift, diamonds, count) {
   if (L.names) sayText('شكرا ' + u.name);
 }
 let likes = 0, goalAt = +L.goal;
-function onLikes(n, total) {
+function onLikes(n, total, u) {
+  if (u) touch(u, .05 * (n || 1));
   likes = total && total > likes ? total : likes + (n || 1);
   while (likes >= goalAt) { alertBox('follow', `🔥 وصلنا ${goalAt} لايك!`, 'الجولة الجاية مضاعفة ×2 — كمّلوا اللايكات', 4000, SFX.gold); nextMult = Math.max(nextMult, 2); goalAt += +L.goal; }
   renderGoal();
 }
 function renderGoal() { const base = goalAt - +L.goal; $('#gbar').style.width = Math.min(100, (likes - base) / +L.goal * 100) + '%'; $('#gtxt').textContent = `❤️ ${likes} / ${goalAt} لايك = جولة مضاعفة`; }
-function onFollow(u) { addPts(u.id, u.name, u.av, 3); alertBox('follow', `❤️ ${u.name} تابعنا`, 'أهلاً بيك بالعائلة! +3 نقاط', 3000, SFX.pop); }
-function onShare(u) { addPts(u.id, u.name, u.av, 3); alertBox('follow', `🔁 ${u.name} شارك البث`, 'شكرًا! +3 نقاط', 3000, SFX.pop); }
+function onFollow(u) { touch(u, 3); addPts(u.id, u.name, u.av, 3); alertBox('follow', `❤️ ${u.name} تابعنا`, 'أهلاً بيك بالعائلة! +3 نقاط', 3000, SFX.pop); }
+function onShare(u) { touch(u, 3); addPts(u.id, u.name, u.av, 3); alertBox('follow', `🔁 ${u.name} شارك البث`, 'شكرًا! +3 نقاط', 3000, SFX.pop); }
 let lastJoin = 0; function onJoin(u) { const now = Date.now(); if (now - lastJoin < 2500) return; lastJoin = now; feed(`👋 أهلاً ${u.name}`); }
 
 // ---------- TikTok LIVE through Euler Stream ----------
@@ -290,7 +344,7 @@ function handle(m) {
     if (gType === 1 && d.repeatEnd === false) return; // streak still running; the last event carries the full count
     return onGift(userOf(d), g.giftName || g.name || d.giftName, g.diamondCount ?? d.diamondCount ?? 1, d.repeatCount || d.comboCount || 1);
   }
-  if (/Like/i.test(type)) return onLikes(d.likeCount || d.count || 1, d.totalLikeCount || d.total || d.totalLikes);
+  if (/Like/i.test(type)) return onLikes(d.likeCount || d.count || 1, d.totalLikeCount || d.total || d.totalLikes, userOf(d));
   if (/Social/i.test(type)) { const s = JSON.stringify(d).toLowerCase(); if (s.includes('share')) return onShare(userOf(d)); if (s.includes('follow')) return onFollow(userOf(d)); return; }
   if (/Member/i.test(type)) return onJoin(userOf(d));
 }
@@ -327,7 +381,8 @@ function demoTick() {
   }
   const r = Math.random();
   if (r < .025) onGift(usr, pick(['وردة', 'قلب', 'أسد', 'دونات', 'تيك توك']), pick([1, 1, 5, 10, 99]), pick([1, 1, 3]));
-  else if (r < .05) onFollow(usr); else if (r < .06) onShare(usr); else if (r < .2) onLikes(1 + Math.floor(Math.random() * 15)); else if (r < .25) onJoin(usr);
+  else if (r < .05) onFollow(usr); else if (r < .06) onShare(usr); else if (r < .2) onLikes(1 + Math.floor(Math.random() * 15), 0, usr); else if (r < .25) onJoin(usr);
+  else if (r < .262 && bank.length) onComment(usr, 'شنو معنى ' + pick(bank).w + '؟');
 }
 function toggleDemo(on = !demo) { clearInterval(demo); demo = on ? setInterval(demoTick, 700) : null; log('demo ' + (on ? 'on' : 'off')); }
 
@@ -349,11 +404,13 @@ function wireDrawer() {
   $('#bReset').onclick = () => { if (confirm('تصفير كل النقاط؟')) { scores = {}; saveScores(); renderBoard(); } };
   $('#bDemo').onclick = () => toggleDemo();
   const bind = (id, k, num) => { const el = $('#' + id); if (el.type === 'checkbox') el.checked = !!L[k]; else el.value = L[k]; el.onchange = () => { L[k] = el.type === 'checkbox' ? el.checked : num ? +el.value : el.value; saveL(); if (k === 'music') L.music ? startMusic() : stopMusic(); if (k === 'goal') { goalAt = Math.ceil((likes + 1) / L.goal) * L.goal; renderGoal(); } if (k === 'page') brand(); }; };
+  bind('sAsk', 'askQ'); bind('sHot', 'hot'); bind('sAiTip', 'aiTip');
+  AI.mountSettings($('#aiBox'), ok => log(ok ? 'AI جاهز' : 'AI غير مفعّل'));
   bind('sMode', 'mode'); bind('sLevel', 'level'); bind('sTime', 'time', 1); bind('sGoal', 'goal', 1); bind('sVoice', 'voice'); bind('sMusic', 'music'); bind('sNames', 'names'); bind('sPage', 'page');
   $('#uid').value = L.uid; $('#key').value = L.key;
 }
 function brand() { const p = L.page || 'نُطق'; $('#brand').innerHTML = `${esc(p.split('|')[0].trim())} <b>LIVE</b>`; }
-const TIPS = ['اكتب <b>رقم الجواب</b> بالتعليقات 👇', 'كل هدية = <b>نقاط</b> وجولة <b>مضاعفة</b> 🎁', 'اكتب <b>نقاطي</b> لتعرف ترتيبك', 'تابع الصفحة ❤️ وادخل المنافسة', 'كل <b>{g}</b> لايك = جولة مضاعفة 🔥', 'أسرع جواب صحيح ياخذ <b>أكثر نقاط</b> ⚡'];
+const TIPS = ['اكتب <b>رقم الجواب</b> بالتعليقات 👇', 'تسأل عن كلمة؟ اكتب: <b>شنو معنى</b> <span class="en">word</span> ❓', 'كل جولة رابعة <b>كرسي ساخن</b> لأكثر واحد متفاعل 🔥', 'كل هدية = <b>نقاط</b> وجولة <b>مضاعفة</b> 🎁', 'اكتب <b>نقاطي</b> لتعرف ترتيبك', 'تابع الصفحة ❤️ وادخل المنافسة', 'كل <b>{g}</b> لايك = جولة مضاعفة 🔥', 'أسرع جواب صحيح ياخذ <b>أكثر نقاط</b> ⚡'];
 let tipI = 0; function rotateTip() { $('#howto').innerHTML = TIPS[tipI++ % TIPS.length].replace('{g}', L.goal); }
 
 // keep the screen awake (the Android app already does; this helps in a browser)
@@ -362,6 +419,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 async function boot(withDemo) {
   $('#start').remove(); audio(); wake(); startMusic(); brand(); renderBoard(); renderGoal(); rotateTip(); setInterval(rotateTip, 5000);
+  setInterval(() => { boardView = 1 - boardView; renderBoard(); }, 9000);
   if (withDemo) toggleDemo(true);
   if (L.uid && L.key) connect();
   // warm the first audio file so the first word speaks on time

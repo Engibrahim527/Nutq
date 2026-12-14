@@ -1,3 +1,4 @@
+import * as AI from './ai.js';
 import { W, H, FPS, THEMES, BOARDS, MUSIC, POS_AR, loadFonts, makePlan, drawFrame, renderMix, voiceEnvelope, encodeVideo, recordVideo, exportSupport, quizOptions } from './render.js';
 import * as tts from './tts.js';
 import { STYLE10, NEED_S, tfClaim } from './styles10.js';
@@ -25,7 +26,8 @@ const kindOf = st => STYLE10[st]?.kind || STYLE2[st]?.kind || STYLE3[st]?.kind |
 const needOf = st => NEED_S[st] ?? NEED2[st] ?? NEED3[st];
 // Android app bridge (the Kotlin shell): native text-to-speech and saving to the gallery
 const NATIVE = window.NutqAndroid || null;
-const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, dialect: 'iq', example: true, page: 'نُطق | Nutq', duoA: 'omar', duoB: 'bolbol' }, store.get('settings', {}));
+const S = Object.assign({ level: 'C1', topic: 'all', style: 'dict', theme: 'paper', board: 'chalk', teacher: 'm', shot2: true, guess: false, voice: 'af_heart', music: 'lofi', vol: .5, dialect: 'iq', example: true, page: 'نُطق | Nutq', duoA: 'sherlock', duoB: 'alice' }, store.get('settings', {}));
+if (!S.cast2) { S.duoA = 'sherlock'; S.duoB = 'alice'; S.cast2 = 1; }
 if (S.teacher === 'auto') S.teacher = 'm';
 if (!LEVELS.some(([v]) => v === S.level)) S.level = 'C1';
 if (!STYLES[S.style]) S.style = 'dict';
@@ -102,8 +104,11 @@ function cleanAI(arr) {
     w: String(x.w).trim(), pos: ['noun', 'verb', 'adj', 'adv', 'phrasal'].includes(x.pos) ? x.pos : 'noun', ipa: String(x.ipa || ''), pr: String(x.pr || ''), ar: String(x.ar), lv: String(x.lv || (S.level === 'all' ? 'C1' : S.level)).slice(0, 2), tp: String(x.tp || S.topic), ex: String(x.ex || ''), exar: String(x.exar || ''), src: 'ai',
   }));
 }
+// without the artifact's built-in Claude, the user's own key (if any) powers the same buttons
+function useOwnAI() { const has = AI.on(); sample = has ? AI.sampler() : null; $('#sugAI').hidden = !has; $('#addAI').hidden = !has; }
 function aiError(e) {
   const c = e?.code;
+  if (['no_key', 'auth', 'model', 'timeout', 'network', 'http'].includes(c)) return AI.errText(e);
   if (c === 'not_granted' || c === 'sampling_disabled') return 'لم يُسمح باستخدام Claude داخل الصفحة.';
   if (c === 'rate_limited') return 'طلبات كثيرة الآن، حاول بعد قليل.';
   if (c === 'invalid_json') return 'جاء الرد بصيغة غير مفهومة، اضغط مرة أخرى.';
@@ -113,7 +118,7 @@ $('#sugAI').addEventListener('click', async () => {
   if (!sample) return toast('الذكاء الاصطناعي غير متاح في هذا العرض. استخدم البنك.');
   const lvl = S.level === 'all' ? 'B2–C2' : S.level, topic = S.topic === 'all' ? 'any everyday topic' : S.topic;
   const avoid = [...new Set([...used, ...sel.map(keyOf)])].slice(-300).join(', ');
-  const st = $('#sugStatus'); status(st, 'Claude يفكر في كلمات مناسبة… (قد يستغرق دقيقة)');
+  const st = $('#sugStatus'); status(st, 'الذكاء الاصطناعي يفكر في كلمات مناسبة… (قد يستغرق دقيقة)');
   $('#sugAI').disabled = true;
   try {
     const arr = await sample.json(`You help an Arabic–English vocabulary Facebook page make short vertical "dictionary" Reels for Arabic speakers.
@@ -131,7 +136,7 @@ Reply with only a JSON array.`, { cache: false });
 $('#addAI').addEventListener('click', async () => {
   const w = $('#customW').value.trim(); if (!w) return toast('اكتب كلمة أولًا');
   if (!sample) return toast('الذكاء الاصطناعي غير متاح هنا — استخدم «أضف وسأكتب التفاصيل».');
-  const st = $('#sugStatus'); status(st, 'Claude يكتب تفاصيل الكلمة…');
+  const st = $('#sugStatus'); status(st, 'الذكاء الاصطناعي يكتب تفاصيل الكلمة…');
   try {
     const arr = await sample.json(`Give dictionary details for the English entry "${w}" for Arabic-speaking learners. Never mention any book, author or source.
 ${SCHEMA}
@@ -223,9 +228,11 @@ async function nativeSynth(text, lang) {
 const bankOf = e => bank.find(b => keyOf(b) === keyOf(e));
 let duoIdx = null;
 async function duoLine(key, i) { if (!duoIdx) duoIdx = fetch('data/duo.json').then(r => r.json()).catch(() => ({})); const ix = await duoIdx; const ref = ix[key]?.[i]; return ref ? partClip(ref) : null; }
-async function arClip(e) {
+// g: 'm' → the male neural Arabic voice, otherwise the female one
+const MALE = { am_michael: 1, bm_george: 1 };
+async function arClip(e, g = MALE[S.voice] ? 'm' : 'f') {
   if (e.userA) return decCtx().decodeAudioData(await e.userA.arrayBuffer());
-  const b = bankOf(e); if (b?.a?.ar && meaning1(b.ar) === meaning1(e.ar)) return partClip(b.a.ar);
+  const b = bankOf(e); if (b?.a?.ar && meaning1(b.ar) === meaning1(e.ar)) return partClip(g === 'm' && b.a.arm ? b.a.arm : b.a.ar);
   return nativeSynth(meaning1(e.ar), 'ar');
 }
 async function enLine(text, ref) {
@@ -248,16 +255,19 @@ async function rateBuf(buf, r) {
 async function duoClips(e) {
   const list = e.list, out = {}, A = CAST[S.duoA] || CAST.omar, B = CAST[S.duoB] || CAST.bolbol;
   const k = ['duo', S.duoA, S.duoB, ...list.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
-  out.ma = await rateBuf(await duoLine('ma', 0) || await nativeSynth('ما معنى كلمة', 'ar'), A.rate);
-  const enRate = (1 + A.rate) / 2;
+  // natural neural voices, no pitch tricks: the asker's Arabic voice matches its gender
+  out.ma = await duoLine(A.g === 'f' ? 'ma' : 'ma_m', 0) || await duoLine('ma', 0) || await nativeSynth('ما معنى كلمة', 'ar');
+  const enRate = A.rate || 1;
   for (let i = 0; i < list.length; i++) {
-    const x = list[i], b = bankOf(x), ref = b && b.w === x.w ? b.a?.[`${A.en}_w`] : null;
+    const x = list[i], b = bankOf(x), own = b && b.w === x.w ? b.a?.[`${A.en}_w`] : null;
+    // British voices are made on the phone; without the voice engine, use the recorded American voice of the same gender
+    const ref = own || (b && b.w === x.w && !tts.ready() ? b.a?.[A.g === 'f' ? 'af_heart_w' : 'am_michael_w'] : null);
     let w = x.userW ? await decCtx().decodeAudioData(await x.userW.arrayBuffer()) : ref ? await partClip(ref) : null;
     if (!w && tts.ready()) w = f32ToBuffer(await tts.synth(x.w + '.', A.en, .85));
     if (!w) w = await nativeSynth(x.w, 'en');
     if (!w) throw { code: 'engine' };
     out['q' + i] = await rateBuf(w, enRate);
-    out['a' + i] = await rateBuf(await arClip(x), B.rate);
+    out['a' + i] = await arClip(x, B.g);
   }
   for (const key of Object.keys(out)) if (!out[key]) delete out[key];
   clipCache.set(k, out); return out;
@@ -423,7 +433,7 @@ function makePost0(e, style, variant = 0) {
   const follow = `✅ تابعوا ${page} حتى توصلكم كلمة جديدة كل يوم`;
   if (style === 'c_duo') {
     const list = e.list || [e];
-    return [sh([`🦜 بلبل يعرف معاني هالكلمات… وإنت تعرفها؟`, `😂 سامي يسأل وبلبل يجاوب! كم كلمة كنت تعرفها؟`, `🎬 حوار سريع يعلّمك ${list.length} ${list.length > 2 ? 'كلمات' : 'كلمة'} جديدة`]), '', ...list.map(x => `🔹 ${x.w} = ${meaning1(x.ar)}`), '', `💬 اكتبوا بالتعليقات كم كلمة كنتوا تعرفون من ${list.length}`, `🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, follow, '', ['#تعلم_الانجليزية', '#EnglishVocabulary', '#انگليزي', '#LearnEnglish', '#حوار_انجليزي', '#كلمات_انجليزية'].join(' ')].join('\n');
+    return [sh([`🎭 ${(CAST[S.duoB] || CAST.alice).name} تعرف معاني هالكلمات… وإنت تعرفها؟`.replace('تعرف معاني', (CAST[S.duoB] || CAST.alice).g === 'f' ? 'تعرف معاني' : 'يعرف معاني'), `😂 ${(CAST[S.duoA] || CAST.sherlock).name} ${(CAST[S.duoA] || CAST.sherlock).g === 'f' ? 'تسأل' : 'يسأل'} و${(CAST[S.duoB] || CAST.alice).name} ${(CAST[S.duoB] || CAST.alice).g === 'f' ? 'تجاوب' : 'يجاوب'}! كم كلمة كنت تعرفها؟`, `🎬 حوار سريع يعلّمك ${list.length} ${list.length > 2 ? 'كلمات' : 'كلمة'} جديدة`]), '', ...list.map(x => `🔹 ${x.w} = ${meaning1(x.ar)}`), '', `💬 اكتبوا بالتعليقات كم كلمة كنتوا تعرفون من ${list.length}`, `🤝 شاركوها ويه صديق يحب يتعلم إنگليزي`, follow, '', ['#تعلم_الانجليزية', '#EnglishVocabulary', '#انگليزي', '#LearnEnglish', '#حوار_انجليزي', '#كلمات_انجليزية'].join(' ')].join('\n');
   }
   if (style === 'f_fast') return [sh([`⚡ كلمة بـ10 ثواني: ${e.w}`, `🔊 شغّلوا الصوت: شلون تنطق "${e.w}"؟`, `✨ كلمة لازم تعرفها: ${e.w}`]), '', `🔹 الكلمة: ${e.w}`, `🔹 النطق: "${e.pr}"`, `🔹 المعنى: ${e.ar}`, '', `💬 اكتب جملة بالكلمة بالتعليقات`, `📌 احفظ المقطع للمراجعة`, follow, '', tags].join('\n');
   if (style === 'i_guess') return [sh([`🤔 قبل ما تكمل القراءة… جرّب تفهم معنى الجملة كاملة وخمّن بالتعليقات شنو تعني!`, `🧠 تحدّي الترجمة: شنو معنى هالجملة؟ اكتب ترجمتك قبل لا يطلع الجواب 👇`, `🎯 منو يترجم الجملة صح من أول مرة؟ جاوبوا بالتعليقات 👇`]), '', `🔤 ${e.ex}`, '', `📌 أحسن ترجمة راح أثبّتها`, `🤝 شاركوها ويه صديق يحب يتحدّى`, follow, '', tags].join('\n');
@@ -535,7 +545,7 @@ function addResult(e, out, dur) {
     } else if (a === 'again') { variant++; ta.value = makePost(e, style, variant); }
     else if (a === 'ai') {
       if (!sample) return toast('الذكاء الاصطناعي غير متاح هنا.');
-      const btn = ev.target; btn.disabled = true; const old = ta.value; ta.value = 'Claude يكتب…';
+      const btn = ev.target; btn.disabled = true; const old = ta.value; ta.value = 'الذكاء الاصطناعي يكتب…';
       try {
         await sample(`Write a Facebook post caption for a short vocabulary Reel on an Arabic–English page called "${S.page}". ${S.dialect === 'msa' ? 'Write it in simple Modern Standard Arabic that every Arab reader understands.' : 'Write it in Iraqi Arabic dialect (e.g. خلّوا، شنو، ويه، راح).'}
 Word: ${e.w}.${style !== 'dict' && style !== 'quiz' ? ` The video shows the meaning (${e.ar}), so ask followers to write a sentence using the word.` : ` The video only pronounces the word; it is a guess-the-meaning challenge, so NEVER write or hint at the meaning (${e.ar}) anywhere in the post.`}
@@ -560,7 +570,8 @@ async function boot() {
   if (use) {
     use('sample').then(s => { sample = s; if (!s) { $('#sugAI').hidden = true; $('#addAI').hidden = true; } }).catch(() => { });
     use('downloads').then(d => downloads = d).catch(() => { });
-  } else { $('#sugAI').hidden = true; $('#addAI').hidden = true; }
+  } else useOwnAI();
+  AI.mountSettings($('#aiBox'), ok => { if (!window.claude?.use) useOwnAI(); });
   if (NATIVE) document.body.classList.add('native');
   // the Android app downloads updates in the background and tells us here
   window.__nutqUpdated = () => {
