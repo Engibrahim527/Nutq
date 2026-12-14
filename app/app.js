@@ -79,9 +79,18 @@ function renderWords() {
     <span class="meta"><span class="tag">${esc(e.lv)}</span><span class="tag">${esc(POS_AR[e.pos] || e.pos)}</span><span>${esc(e.pr)}</span>${used.has(keyOf(e)) ? '<span class="used">نُشرت سابقًا</span>' : ''}${e.src === 'ai' ? '<span class="tag">ذكاء اصطناعي</span>' : ''}</span>
   </button>`).join('');
 }
+// the chosen words as chips: × removes one, «امسح الكل» clears the list
 function renderCount() {
-  $('#selCount').textContent = sel.length ? `اخترت ${sel.length} ${sel.length === 1 ? 'كلمة' : sel.length === 2 ? 'كلمتين' : 'كلمات'}: ${sel.map(x => x.w).join('، ')}` : 'لم تختر أي كلمة بعد';
+  const el = $('#selCount');
+  if (!sel.length) { el.textContent = 'لم تختر أي كلمة بعد'; return; }
+  el.innerHTML = `<span>اخترت ${sel.length} ${sel.length === 1 ? 'كلمة' : sel.length === 2 ? 'كلمتين' : 'كلمات'}:</span> ` + sel.map((x, i) => `<button type="button" class="selchip" data-rm="${i}" aria-label="احذف ${esc(x.w)}"><span dir="ltr">${esc(x.w)}</span> ✕</button>`).join('') + ` <button type="button" class="selchip clr" data-rm="all">امسح الكل</button>`;
 }
+$('#selCount').addEventListener('click', e => {
+  const b = e.target.closest('[data-rm]'); if (!b) return;
+  if (b.dataset.rm === 'all') { if (!confirm('مسح كل الكلمات المختارة؟')) return; sel = []; }
+  else sel.splice(+b.dataset.rm, 1);
+  cur = Math.min(cur, Math.max(0, sel.length - 1)); saveSel(); renderWords(); renderCount(); drawStatic();
+});
 $('#words').addEventListener('click', e => {
   const b = e.target.closest('.w'); if (!b) return;
   const it = sugg[+b.dataset.i];
