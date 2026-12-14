@@ -4,6 +4,7 @@ import * as tts from './tts.js';
 import { STYLE10, NEED_S, tfClaim } from './styles10.js';
 import { STYLE2, NEED2, DUO_MAX, meaning1 } from './styles2.js';
 import { CAST, CAST_IDS, loadCast } from './chars.js';
+import { openBgDecoder } from './bgdec.js';
 import { STYLE3, NEED3, SET_N, pickSet } from './styles3.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -36,7 +37,7 @@ const save = () => store.set('settings', S);
 let used = new Set(store.get('used', []));
 let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = [];
 const clipCache = new Map();
-let sample = null, downloads = null, exclude = new Set(), bgImg = null, bgVid = null;
+let sample = null, downloads = null, exclude = new Set(), bgImg = null, bgVid = null, bgFile = null;
 
 // ---------- helpers ----------
 let toastT;
@@ -185,14 +186,14 @@ $('#bgFile').addEventListener('change', async ev => {
   const f = ev.target.files[0]; if (!f) return; ev.target.value = '';
   if (f.type.startsWith('video/')) {
     const v = document.createElement('video'); v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = URL.createObjectURL(f);
-    try { await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; setTimeout(rej, 15000); }); await seekVid(v, .5); if (bgVid) URL.revokeObjectURL(bgVid.src); bgVid = v; bgImg = null; toast('سيُستخدم الفيديو خلفيةً للشخصيات'); }
+    try { await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = rej; setTimeout(rej, 15000); }); await seekVid(v, .5); if (bgVid) URL.revokeObjectURL(bgVid.src); bgVid = v; bgFile = f; bgImg = null; toast('سيُستخدم الفيديو خلفيةً للشخصيات'); }
     catch (err) { toast('تعذّر فتح الفيديو، جرّب فيديو MP4'); }
   } else {
     try { bgImg = await createImageBitmap(f); bgVid = null; toast('ستُستخدم صورتك خلفيةً للحوار'); } catch (err) { toast('تعذّر فتح الصورة'); }
   }
   renderStyle(); drawStatic();
 });
-$('#bgClear').addEventListener('click', () => { bgImg = null; bgVid = null; renderStyle(); drawStatic(); });
+$('#bgClear').addEventListener('click', () => { bgImg = null; bgVid = null; bgFile = null; renderStyle(); drawStatic(); });
 $('#page').value = S.page; $('#page').addEventListener('input', e => { S.page = e.target.value.trim() || 'نُطق'; save(); drawStatic(); });
 
 async function engineUI() {
@@ -476,13 +477,21 @@ async function produce(e) {
   msg('رسم وترميز الفيديو…');
   const draw = (c, t) => drawFrame(c, t, e, r.p, r.o, r.env);
   const rec = async () => { const v = S.style === 'c_duo' ? bgVid : null; if (v) { v.loop = true; v.currentTime = 0; await v.play().catch(() => { }); } try { return await recordVideo(cv, draw, r.mix, r.p.total, onP); } finally { v?.pause(); } };
-  const drawSeek = bgVid && S.style === 'c_duo' ? async (c, t) => { await seekVid(bgVid, t); draw(c, t); } : draw;
+  // animated background: decode its frames in order (fast); if this phone can't, fall back to seeking the <video>
+  let dec = null;
+  if (bgVid && S.style === 'c_duo' && exportSupport()) { dec = await openBgDecoder(bgFile).catch(err => { console.warn('bg decoder', err); return null; }); }
+  const drawSeek = bgVid && S.style === 'c_duo' ? async (c, t) => {
+    if (dec) { try { const f = await dec.frameAt(t); r.o.bgFrame = f ? { img: f, rot: dec.rot } : null; draw(c, t); return; } catch (err) { console.warn('bg decoder', err); dec.close(); dec = null; r.o.bgFrame = null; } }
+    await seekVid(bgVid, t); draw(c, t);
+  } : draw;
   const onP = f => { bar.style.width = (f * 100).toFixed(1) + '%'; nativeWork(f, e.w); };
   let out;
-  if (exportSupport()) {
-    try { out = await encodeVideo(cv, drawSeek, r.mix, r.p.total, onP, abort?.signal); }
-    catch (err) { if (err?.message === 'cancelled') throw err; if (err?.message !== 'no-codec') console.warn(err); msg('طريقة بديلة (وقت حقيقي)…'); out = await rec(); }
-  } else { msg('تسجيل الفيديو (وقت حقيقي)…'); out = await rec(); }
+  try {
+    if (exportSupport()) {
+      try { out = await encodeVideo(cv, drawSeek, r.mix, r.p.total, onP, abort?.signal); }
+      catch (err) { if (err?.message === 'cancelled') throw err; if (err?.message !== 'no-codec') console.warn(err); dec?.close(); dec = null; r.o.bgFrame = null; msg('طريقة بديلة (وقت حقيقي)…'); out = await rec(); }
+    } else { msg('تسجيل الفيديو (وقت حقيقي)…'); out = await rec(); }
+  } finally { dec?.close(); r.o.bgFrame = null; }
   (e.duo ? e.list : [e]).forEach(x => used.add(keyOf(x))); store.set('used', [...used]);
   addResult(e, out, r.p.total);
   msg(`جاهز ✓ (${out.size}، ${(out.blob.size / 1048576).toFixed(1)} ميجابايت)`);

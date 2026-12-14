@@ -3,6 +3,7 @@
 //  c_duo  : cartoon dialogue — Sami (asks in English) and Bolbol the parrot (answers in Arabic), several words per video
 import { MIN_LEN, W, H, F, clamp, prog, eOut, eBack, eInOut, font, fitSize, wrap, rr, arText, enText, targetSpans, drawQ } from './render.js';
 import { CAST } from './chars.js';
+import { duoPose, duoCamera } from './motion.js';
 
 export const STYLE2 = {
   f_fast: { name: 'السريع', badge: 'جديد', kind: 'new', desc: 'شريط عريض وسط الشاشة، قطعات سريعة جدًا بين أسطر مقالات والكلمة مظللة بالأصفر مع علامة استفهام حمراء، دوامات، والنطق والمعنى مكتوبان، ثم الكلمة بألوان متدرجة على الأسود.' },
@@ -180,16 +181,17 @@ function endFast(ctx, t, e, p, o) {
 // ================= cartoon dialogue =================
 let SKY = null;
 function scene(ctx, t, o) {
+  const fr = o.bgFrame;
+  if (fr?.img) { // decoded frame from bgdec.js (exports): honour the phone's rotation flag
+    const im = fr.img, iw = im.displayWidth, ih = im.displayHeight, q = fr.rot % 2, dw = q ? ih : iw, dh = q ? iw : ih, s = Math.max(W / dw, H / dh);
+    ctx.save(); ctx.translate(W / 2, H / 2); ctx.rotate(fr.rot * Math.PI / 2); ctx.drawImage(im, -iw * s / 2, -ih * s / 2, iw * s, ih * s); ctx.restore();
+    const sh = ctx.createLinearGradient(0, 0, 0, 600); sh.addColorStop(0, 'rgba(0,0,0,.35)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = sh; ctx.fillRect(0, 0, W, 600);
+    return;
+  }
   const vid = o.bgVid && o.bgVid.readyState >= 2 ? o.bgVid : null;
   if (vid || o.bgImg) {
     const im = vid || o.bgImg, iw = vid ? vid.videoWidth : im.width, ih = vid ? vid.videoHeight : im.height, s = Math.max(W / iw, H / ih) * (vid ? 1 : 1.05 + t * .004);
     ctx.drawImage(im, W / 2 - iw * s / 2, H / 2 - ih * s / 2, iw * s, ih * s);
-    const sh = ctx.createLinearGradient(0, 0, 0, 600); sh.addColorStop(0, 'rgba(0,0,0,.35)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = sh; ctx.fillRect(0, 0, W, 600);
-    return;
-  }
-  if (false) {
-    const im = o.bgImg, s = Math.max(W / im.width, H / im.height) * (1.05 + t * .004);
-    ctx.drawImage(im, W / 2 - im.width * s / 2, H / 2 - im.height * s / 2, im.width * s, im.height * s);
     const sh = ctx.createLinearGradient(0, 0, 0, 600); sh.addColorStop(0, 'rgba(0,0,0,.35)'); sh.addColorStop(1, 'rgba(0,0,0,0)'); ctx.fillStyle = sh; ctx.fillRect(0, 0, W, 600);
     return;
   }
@@ -261,6 +263,9 @@ function banner(ctx, text, a) {
   arText(ctx, text, W / 2, y + h / 2 + 4, 800, 50, F.ar, '#2B1D00', w - 60); ctx.restore();
 }
 function drawDuo(ctx, t, e, p, o, env) {
+  const FY = 1715, AX = 290, BX = 790;
+  const cam = duoCamera(t, p, AX, BX, W);
+  ctx.save(); ctx.translate(cam.fx, 1250); ctx.scale(cam.z, cam.z); ctx.translate(-cam.fx, -1250);
   scene(ctx, t, o);
   const A = CAST[o.duoA] || CAST.omar, B = CAST[o.duoB] || CAST.bolbol;
   const lvlAt = tt => env ? env[Math.min(env.length - 1, Math.max(0, Math.floor(tt * 30)))] || 0 : 0;
@@ -274,11 +279,17 @@ function drawDuo(ctx, t, e, p, o, env) {
   const th = p.thinks.find(k => t >= k.at - .1 && t < k.end + .25);
   const think = th ? clamp((t - th.at) / .25) * clamp((th.end + .2 - t) / .25) : 0;
   const blinkAt = (tt, seed) => { const c = (tt + seed) % 3.4; return c < .14 ? Math.sin(c / .14 * Math.PI) : 0; };
-  const FY = 1715, AX = 290, BX = 790;
   const lookA = seg?.who === 'B' || think ? 1 : .45, lookB = seg?.who === 'A' ? -1 : think ? .6 : -.45;
-  A.draw(ctx, AX, FY, 1.08 * A.h, { t, talk: talkA, look: lookA, gest, blink: blinkAt(t, 0), side: 1, think: 0, seed: 0 });
-  B.draw(ctx, BX, FY, 1.08 * B.h, { t, talk: talkB, look: lookB, gest: gestB, blink: think > .5 ? 0 : blinkAt(t, 1.7), side: -1, think, seed: 2 });
-  bubble(ctx, BX + 150, FY - 760 * 1.08 * B.h - 10, t, think);
+  const mA = duoPose('A', t, p, env), mB = duoPose('B', t, p, env);
+  // photo people apply the pose themselves (head moves separately); drawn cartoons get it as a whole-body transform
+  const put = (C, x, m, st) => {
+    if (C.photo) return C.draw(ctx, x, FY, 1.08 * C.h, { ...st, m });
+    ctx.save(); ctx.translate(x + m.dx, FY + m.dy); ctx.rotate(m.rot); ctx.scale(m.sx, m.sy); C.draw(ctx, 0, 0, 1.08 * C.h, st); ctx.restore();
+  };
+  put(A, AX, mA, { t, talk: talkA, look: lookA, gest, blink: blinkAt(t, 0), side: 1, think: 0, seed: 0 });
+  put(B, BX, mB, { t, talk: talkB, look: lookB, gest: gestB, blink: think > .5 ? 0 : blinkAt(t, 1.7), side: -1, think, seed: 2 });
+  bubble(ctx, BX + 150 + mB.dx, FY - 760 * 1.08 * B.h - 10 + mB.dy, t, think);
+  ctx.restore(); // camera
   // banner: title first, then the counter
   const cap = [...p.caps].reverse().find(c => t >= c.at - .05);
   if (t < p.tEnd + .2) banner(ctx, !cap ? 'سؤال وجواب' : p.n > 1 ? `كلمة ${cap.i + 1} من ${p.n}` : 'كلمة اليوم', eOut(prog(t, .15, .4)));
@@ -310,7 +321,7 @@ function drawDuo(ctx, t, e, p, o, env) {
   arText(ctx, `تابع ${o.page || 'نُطق'} للمزيد`, W / 2, H - 100, 800, 44, F.ar, '#FFFFFF', 960);
   arText(ctx, 'كلمة إنجليزية جديدة كل يوم', W / 2, H - 46, 700, 34, F.ar, 'rgba(255,255,255,.85)', 960); ctx.restore();
   // names for the first seconds
-  const na = 1 - eOut(prog(t, 3.2, .5));
+  const na = eOut(prog(t, .95, .3)) * (1 - eOut(prog(t, 3.4, .5)));
   if (na > 0) { ctx.save(); ctx.globalAlpha = na; [[AX, A.name], [BX, B.name]].forEach(([x, n]) => { font(ctx, 800, 40, F.ar); ctx.direction = 'rtl'; const bw = ctx.measureText(n).width + 50; ctx.fillStyle = 'rgba(0,0,0,.55)'; rr(ctx, x - bw / 2, FY + 2, bw, 64, 32); ctx.fill(); arText(ctx, n, x, FY + 35, 800, 40, F.ar, '#FFFFFF', 400); }); ctx.restore(); }
 }
 

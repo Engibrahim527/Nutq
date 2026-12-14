@@ -480,16 +480,42 @@ function photoLoad(id) {
   e.p = Promise.all([ld(`data/cast/${id}.webp`), ld(`data/cast/${id}_o.webp`)]).then(([c, o]) => { e.c = c; e.o = o; return e; }).catch(err => { delete PH[id]; throw err; });
   return e.p;
 }
-function photo(id) {
+// split once into a body layer and head layers (closed / open mouth) so the head can nod and tilt on its own.
+// body: nothing above the neck band; head: opaque above the neck, fading out just below it, drawn on top — no gaps, no ghost outline.
+function splitPhoto(e, neck) {
+  const mk = (w, h) => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+  const w = e.c.width, h = e.c.height, f = 16, ny = Math.round(neck);
+  const body = mk(w, h), bg = body.getContext('2d'); bg.drawImage(e.c, 0, 0);
+  bg.globalCompositeOperation = 'destination-out';
+  // the body keeps the neck and chin area (under the head layer) so a tilted head never uncovers a hole
+  const gb = bg.createLinearGradient(0, ny - 60, 0, ny - 26); gb.addColorStop(0, 'rgba(0,0,0,1)'); gb.addColorStop(1, 'rgba(0,0,0,0)');
+  bg.fillStyle = '#000'; bg.fillRect(0, 0, w, ny - 60); bg.fillStyle = gb; bg.fillRect(0, ny - 60, w, 34);
+  const hh = ny + f + 2, head = img => { const c = mk(w, hh), g = c.getContext('2d'); g.drawImage(img, 0, 0);
+    g.globalCompositeOperation = 'destination-in'; const gr = g.createLinearGradient(0, ny, 0, ny + f); gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, w, hh); return c; };
+  // pivot: middle of the neck row
+  let nx = w / 2; try { const d = bg.getImageData(0, ny + 2, w, 1).data; let sx = 0, n = 0; for (let x = 0; x < w; x++) if (d[x * 4 + 3] > 128) { sx += x; n++; } if (n) nx = sx / n; } catch (err) { }
+  e.split = { body, hc: head(e.c), ho: head(e.o), ny, nx };
+}
+// st.m: pose from motion.js {dx, dy, rot, sx, sy, head, headDy}
+function photo(id, neck) {
   return (ctx, x, y, s, st) => {
     const e = PH[id]; if (!e?.c) { photoLoad(id).catch(() => { }); return; }
-    const k = s * 760 / 980, w = e.c.width * k, h = e.c.height * k, seed = st.seed || 0;
-    const breath = 1 + .009 * Math.sin(st.t * 2.3 + seed), bob = -st.talk * 7 - Math.abs(Math.sin(st.t * 8)) * st.talk * 5;
-    const lean = st.side * (.022 * st.gest + .012 * st.talk) + Math.sin(st.t * 1.2 + seed) * .006 - st.think * st.side * .02;
-    ctx.save(); ctx.translate(x, y);
-    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w * .55); g.addColorStop(0, 'rgba(0,0,0,.35)'); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.save(); ctx.scale(1, .16); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, w * .55, 0, 7); ctx.fill(); ctx.restore();
-    ctx.translate(0, bob); ctx.rotate(lean); ctx.scale(1, breath);
-    ctx.drawImage(st.talk > .28 ? e.o : e.c, -w / 2, -h + 18 * k, w, h);
+    if (!e.split && neck) splitPhoto(e, neck);
+    const k = s * 760 / 980, w = e.c.width * k, h = e.c.height * k, seed = st.seed || 0, top = -h + 18 * k;
+    const m = st.m || { dx: 0, dy: -st.talk * 7 - Math.abs(Math.sin(st.t * 8)) * st.talk * 5, rot: st.side * (.022 * st.gest + .012 * st.talk) + Math.sin(st.t * 1.2 + seed) * .006 - st.think * st.side * .02, sx: 1, sy: 1 + .009 * Math.sin(st.t * 2.3 + seed), head: 0, headDy: 0 };
+    ctx.save(); ctx.translate(x + m.dx, y);
+    // contact shadow stays on the ground and shrinks while in the air
+    const air = Math.max(0, -m.dy), sh = Math.max(.35, 1 - air / 120);
+    const g = ctx.createRadialGradient(0, 0, 0, 0, 0, w * .55); g.addColorStop(0, `rgba(0,0,0,${.35 * sh})`); g.addColorStop(1, 'rgba(0,0,0,0)'); ctx.save(); ctx.scale(sh, .16 * sh); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, w * .55, 0, 7); ctx.fill(); ctx.restore();
+    ctx.translate(0, m.dy); ctx.rotate(m.rot); ctx.scale(m.sx, m.sy);
+    const open = st.talk > .28;
+    if (e.split) {
+      const S = e.split; ctx.drawImage(S.body, -w / 2, top, w, h);
+      const px = -w / 2 + S.nx * k, py = top + (S.ny + 10) * k;
+      ctx.translate(px, py + Math.max(-9, Math.min(9, m.headDy)) * k * 1.3); ctx.rotate(Math.max(-.075, Math.min(.075, m.head))); ctx.translate(-px, -py);
+      ctx.drawImage(open ? S.ho : S.hc, -w / 2, top, w, S.hc.height * k);
+    } else ctx.drawImage(open ? e.o : e.c, -w / 2, top, w, h);
     ctx.restore();
   };
 }
@@ -498,20 +524,20 @@ export const loadCast = ids => Promise.all(ids.filter(id => CAST[id]?.photo).map
 // rate: cartoon speed of the English word (1 = natural). g: m/f picks the male or female Arabic voice.
 const pd = c => (ctx, x, y, s, st) => person(ctx, x, y, s, st, c);
 export const CAST = {
-  sherlock: { name: 'شيرلوك هولمز', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('sherlock') },
-  watson: { name: 'الدكتور واطسن', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('watson') },
-  shakespeare: { name: 'شكسبير', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('shakespeare') },
-  newton: { name: 'إسحاق نيوتن', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('newton') },
-  alice: { name: 'أليس', en: 'bf_emma', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('alice') },
-  hatter: { name: 'صانع القبعات', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('hatter') },
-  robin: { name: 'روبن هود', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('robin') },
-  redhood: { name: 'ذات الرداء الأحمر', en: 'af_heart', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('redhood') },
-  dracula: { name: 'دراكولا', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('dracula') },
-  merlin: { name: 'الساحر ميرلين', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('merlin') },
-  dorothy: { name: 'دوروثي', en: 'af_heart', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('dorothy') },
-  tinman: { name: 'رجل الصفيح', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('tinman') },
-  cleopatra: { name: 'كليوباترا', en: 'bf_emma', g: 'f', rate: 1, h: 1.2, photo: true, draw: photo('cleopatra') },
-  santa: { name: 'سانتا كلوز', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, draw: photo('santa') },
+  sherlock: { name: 'شيرلوك هولمز', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, neck: 196, draw: photo('sherlock', 196) },
+  watson: { name: 'الدكتور واطسن', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, neck: 196, draw: photo('watson', 196) },
+  shakespeare: { name: 'شكسبير', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, neck: 182, draw: photo('shakespeare', 182) },
+  newton: { name: 'إسحاق نيوتن', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, neck: 180, draw: photo('newton', 180) },
+  alice: { name: 'أليس', en: 'bf_emma', g: 'f', rate: 1, h: 1.2, photo: true, neck: 180, draw: photo('alice', 180) },
+  hatter: { name: 'صانع القبعات', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, neck: 222, draw: photo('hatter', 222) },
+  robin: { name: 'روبن هود', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, neck: 188, draw: photo('robin', 188) },
+  redhood: { name: 'ذات الرداء الأحمر', en: 'af_heart', g: 'f', rate: 1, h: 1.2, photo: true, neck: 168, draw: photo('redhood', 168) },
+  dracula: { name: 'دراكولا', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, neck: 150, draw: photo('dracula', 150) },
+  merlin: { name: 'الساحر ميرلين', en: 'bm_george', g: 'm', rate: 1, h: 1.2, photo: true, neck: 190, draw: photo('merlin', 190) },
+  dorothy: { name: 'دوروثي', en: 'af_heart', g: 'f', rate: 1, h: 1.2, photo: true, neck: 158, draw: photo('dorothy', 158) },
+  tinman: { name: 'رجل الصفيح', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, neck: 188, draw: photo('tinman', 188) },
+  cleopatra: { name: 'كليوباترا', en: 'bf_emma', g: 'f', rate: 1, h: 1.2, photo: true, neck: 182, draw: photo('cleopatra', 182) },
+  santa: { name: 'سانتا كلوز', en: 'am_michael', g: 'm', rate: 1, h: 1.2, photo: true, neck: 190, draw: photo('santa', 190) },
   omar: { name: 'عمر', en: 'am_michael', g: 'm', rate: 1, h: 1, draw: pd(omar) },
   layla: { name: 'ليلى', en: 'af_heart', g: 'f', rate: 1, h: 1, draw: pd(layla) },
   mishmish: { name: 'مشمش', en: 'af_heart', g: 'f', rate: 1, h: .86, draw: cat },
