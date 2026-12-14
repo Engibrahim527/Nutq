@@ -1,6 +1,7 @@
 // Optional professional Arabic voice (ElevenLabs) with the user's own key.
 // The app works without it; when it's on, every Arabic line (meanings, «ما معنى كلمة») is spoken by the chosen voice.
 // Audio is cached on the phone, so a line is paid for only once.
+export let fallback = false;
 const K = 'nutq.provoice', API = 'https://api.elevenlabs.io/v1';
 export const VOICES = {
   m: [
@@ -47,15 +48,26 @@ async function call(path, opt = {}, key = cfg().key) {
   catch (e) { throw new ElErr('net'); }
   if (r.ok) return r;
   let j = null; try { j = await r.json(); } catch (e) { }
-  const st = j?.detail?.status || j?.detail?.code || '', msg = j?.detail?.message || (typeof j?.detail === 'string' ? j.detail : '');
-  if (r.status === 401) throw new ElErr(/quota|credit/i.test(st + msg) ? 'quota' : 'key', msg);
-  if (/quota|credit|insufficient/i.test(st + msg) || r.status === 402) throw new ElErr('quota', msg);
-  if (/voice_not_found|voice.*not.*found/i.test(st + msg) || r.status === 404) throw new ElErr('voice', msg);
-  if (r.status === 429) throw new ElErr('busy', msg);
-  throw new ElErr('http', `${r.status} ${msg}`);
+  const st = String(j?.detail?.status || j?.detail?.code || ''), msg = String(j?.detail?.message || (typeof j?.detail === 'string' ? j.detail : '')), all = st + ' ' + msg;
+  const E = c => { const x = new ElErr(c, msg); x.status = r.status; x.raw = st || msg.slice(0, 60); return x; };
+  if (/missing_permission|permission/i.test(all)) throw E('perm');
+  if (/unusual_activity|abuse|free tier usage disabled/i.test(all)) throw E('blocked');
+  if (/paid_plan|subscription|library voice|upgrade/i.test(all)) throw E('plan');
+  if (/quota|credit|insufficient|exceed/i.test(all) || r.status === 402) throw E('quota');
+  if (/voice_not_found|voice.*not.*found/i.test(all) || r.status === 404) throw E('voice');
+  if (r.status === 401) throw E('key');
+  if (r.status === 429) throw E('busy');
+  throw E('http');
 }
 export function errText(e) {
-  return { net: 'تعذّر الاتصال بـ ElevenLabs (تأكد من الإنترنت)', key: 'المفتاح غير صحيح', quota: 'انتهى رصيد ElevenLabs — سيُستخدم الصوت المدمج', voice: 'هذا الصوت غير متاح لحسابك', busy: 'ElevenLabs مشغول، جرّب بعد قليل' }[e?.code] || ('خطأ: ' + (e?.message || e));
+  const t = { net: 'تعذّر الاتصال بـ ElevenLabs (تأكد من الإنترنت)',
+    key: 'ElevenLabs رفض المفتاح: انسخه كاملًا بزر Copy (يبدأ بـ sk_) بلا مسافات',
+    perm: 'المفتاح بلا صلاحيات: في ElevenLabs عدّل المفتاح وفعّل Text to Speech و Voices (Read و Write)',
+    blocked: 'ElevenLabs أوقف الاستخدام المجاني لهذا الحساب (يحدث مع VPN أو حسابات مجانية كثيرة) — أطفئ الـVPN أو اشترك بالخطة المدفوعة',
+    plan: 'أصوات المكتبة العربية تحتاج خطة مدفوعة — سأستخدم صوتًا احتياطيًا',
+    quota: 'انتهى رصيد ElevenLabs — سيُستخدم الصوت المدمج',
+    voice: 'هذا الصوت غير متاح لحسابك', busy: 'ElevenLabs مشغول، جرّب بعد قليل' }[e?.code] || 'خطأ من ElevenLabs';
+  return e?.status ? `${t} (${e.status}${e.raw ? ' · ' + e.raw : ''})` : t;
 }
 // library voices must be added to the account once before the API can speak with them
 const added = new Set();
@@ -79,7 +91,17 @@ export async function speak(text, g = 'f') {
   if (c.model !== 'eleven_multilingual_v2') body.language_code = 'ar';
   const go = async () => (await call(`/text-to-speech/${voice}?output_format=mp3_44100_128`, { method: 'POST', body: JSON.stringify(body) })).arrayBuffer();
   let buf;
-  try { buf = await go(); } catch (e) { if (e.code !== 'voice') throw e; await ensureVoice(voice); buf = await go(); }
+  try { buf = await go(); }
+  catch (e) {
+    if (e.code !== 'voice' && e.code !== 'plan') throw e;
+    try { if (e.code === 'voice') { await ensureVoice(voice); buf = await go(); } else throw e; }
+    catch (e2) { // library voice not usable on this account: ElevenLabs' own default voices (they speak Arabic with this model)
+      if (!['voice', 'plan', 'perm'].includes(e2.code)) throw e2;
+      const fb = g === 'm' ? 'pNInz6obpgDQGcFmaJgB' : 'EXAVITQu4vr4xnSDxMaL';
+      buf = await (await call(`/text-to-speech/${fb}?output_format=mp3_44100_128`, { method: 'POST', body: JSON.stringify({ ...body, model_id: body.model_id === 'eleven_flash_v2_5' ? body.model_id : 'eleven_multilingual_v2' }) })).arrayBuffer();
+      fallback = true;
+    }
+  }
   await cput(ck, buf.slice(0)); return buf;
 }
 // cut the silence ElevenLabs leaves before and after a line (the video timing uses the clip length)
@@ -108,7 +130,7 @@ export function mount(el, onChange) {
   q('#elPm').onclick = () => pre(q('#elM').value); q('#elPf').onclick = () => pre(q('#elF').value);
   const stat = (t, ok) => { q('#elStat').textContent = t; q('#elStat').style.color = ok == null ? '' : ok ? '#2E9E4F' : '#D64545'; };
   stat(on() ? 'مفعّل ✓' : 'غير مفعّل (يُستخدم الصوت المدمج)');
-  const store = () => { const n = { ...cfg(), key: q('#elKey').value.trim(), m: q('#elM').value, f: q('#elF').value, model: q('#elModel').value, on: q('#elOn').checked }; save(n); onChange?.(); return n; };
+  const store = () => { const n = { ...cfg(), key: q('#elKey').value.replace(/[\s"'`]/g, ''), m: q('#elM').value, f: q('#elF').value, model: q('#elModel').value, on: q('#elOn').checked }; save(n); onChange?.(); return n; };
   ['#elM', '#elF', '#elModel', '#elOn'].forEach(s => q(s).onchange = () => { store(); stat(on() ? 'مفعّل ✓' : 'غير مفعّل (يُستخدم الصوت المدمج)', on() || null); });
   q('#elTest').onclick = async () => {
     const n = store(); if (!n.key) return stat('الصق المفتاح أولًا', false);
@@ -117,7 +139,7 @@ export function mount(el, onChange) {
     try {
       const buf = await speak('ما معنى كلمة… ذكيٌّ وعمليّ', 'm');
       const url = URL.createObjectURL(new Blob([buf], { type: 'audio/mpeg' })); const au = new Audio(url); au.play().catch(() => { });
-      stat('يعمل ✓ اسمع التجربة', true);
+      stat(fallback ? 'يعمل ✓ لكن بصوت احتياطي (الأصوات العربية تحتاج خطة مدفوعة)' : 'يعمل ✓ اسمع التجربة', true);
     } catch (e) { stat(errText(e), false); }
     q('#elTest').disabled = false;
   };

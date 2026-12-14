@@ -246,7 +246,7 @@ let pvWarned = false, pvDead = '';
 async function proAr(text, g) {
   if (!PV.on() || pvDead === PV.sig()) return null;
   try { return PV.trim(await decCtx().decodeAudioData(await PV.speak(text, g))); }
-  catch (err) { console.warn('pro voice', err); if (err?.code === 'quota' || err?.code === 'key') pvDead = PV.sig(); if (!pvWarned) { pvWarned = true; toast(PV.errText(err)); } return null; }
+  catch (err) { console.warn('pro voice', err); if (['quota', 'key', 'perm', 'blocked'].includes(err?.code)) pvDead = PV.sig(); if (!pvWarned) { pvWarned = true; toast(PV.errText(err)); } return null; }
 }
 async function arClip(e, g = MALE[S.voice] ? 'm' : 'f') {
   if (e.userA) return decCtx().decodeAudioData(await e.userA.arrayBuffer());
