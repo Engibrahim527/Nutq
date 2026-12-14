@@ -5,6 +5,7 @@ import { STYLE10, NEED_S, tfClaim } from './styles10.js';
 import { STYLE2, NEED2, DUO_MAX, meaning1 } from './styles2.js';
 import { CAST, CAST_IDS, loadCast } from './chars.js';
 import { openBgDecoder } from './bgdec.js';
+import * as PV from './provoice.js';
 import { STYLE3, NEED3, SET_N, pickSet } from './styles3.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
@@ -240,8 +241,16 @@ let duoIdx = null;
 async function duoLine(key, i) { if (!duoIdx) duoIdx = fetch('data/duo.json').then(r => r.json()).catch(() => ({})); const ix = await duoIdx; const ref = ix[key]?.[i]; return ref ? partClip(ref) : null; }
 // g: 'm' → the male neural Arabic voice, otherwise the female one
 const MALE = { am_michael: 1, bm_george: 1 };
+// professional voice (ElevenLabs, optional): used first when it's on; any problem falls back to the built-in voice
+let pvWarned = false, pvDead = '';
+async function proAr(text, g) {
+  if (!PV.on() || pvDead === PV.sig()) return null;
+  try { return PV.trim(await decCtx().decodeAudioData(await PV.speak(text, g))); }
+  catch (err) { console.warn('pro voice', err); if (err?.code === 'quota' || err?.code === 'key') pvDead = PV.sig(); if (!pvWarned) { pvWarned = true; toast(PV.errText(err)); } return null; }
+}
 async function arClip(e, g = MALE[S.voice] ? 'm' : 'f') {
   if (e.userA) return decCtx().decodeAudioData(await e.userA.arrayBuffer());
+  const pro = await proAr(meaning1(e.ar), g); if (pro) return pro;
   const b = bankOf(e); if (b?.a?.ar && meaning1(b.ar) === meaning1(e.ar)) return partClip(g === 'm' && b.a.arm ? b.a.arm : b.a.ar);
   return nativeSynth(meaning1(e.ar), 'ar');
 }
@@ -265,9 +274,9 @@ async function rateBuf(buf, r) {
 async function duoClips(e) {
   const list = e.list, out = {}, A = CAST[S.duoA] || CAST.omar, B = CAST[S.duoB] || CAST.bolbol;
   await loadCast([S.duoA, S.duoB]).catch(() => { });
-  const k = ['duo', S.duoA, S.duoB, ...list.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
+  const k = [PV.sig(), 'duo', S.duoA, S.duoB, ...list.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
   // natural neural voices, no pitch tricks: the asker's Arabic voice matches its gender
-  out.ma = await duoLine(A.g === 'f' ? 'ma' : 'ma_m', 0) || await duoLine('ma', 0) || await nativeSynth('ما معنى كلمة', 'ar');
+  out.ma = await proAr('ما معنى كلمة', A.g === 'f' ? 'f' : 'm') || await duoLine(A.g === 'f' ? 'ma' : 'ma_m', 0) || await duoLine('ma', 0) || await nativeSynth('ما معنى كلمة', 'ar');
   const enRate = A.rate || 1;
   for (let i = 0; i < list.length; i++) {
     const x = list[i], b = bankOf(x), own = b && b.w === x.w ? b.a?.[`${A.en}_w`] : null;
@@ -285,7 +294,7 @@ async function duoClips(e) {
 }
 // the multi-word trend styles: the English word and the Arabic meaning of every word in the set
 async function setClips(e, set) {
-  const k = ['set', S.style, S.voice, ...set.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
+  const k = [PV.sig(), 'set', S.style, S.voice, ...set.map(x => x.w + '=' + x.ar)].join('|'); if (clipCache.has(k)) return clipCache.get(k);
   const out = {};
   for (let i = 0; i < set.length; i++) {
     const x = set[i];
@@ -302,7 +311,7 @@ async function getClips(e) {
   if (S.style === 'c_duo') return duoClips(e);
   if (SET_N[S.style]) return setClips(e, setOf(e));
   const ns = needOf(S.style), needS = !!e.ex && (ns === 'always' || (ns !== 'no' && S.example && S.style !== 'dict'));
-  const k = [S.voice, e.w, e.ex, e.ar, e.userW?.name, e.userS?.name, needS, S.style !== 'dict'].join('|');
+  const k = [PV.sig(), S.voice, e.w, e.ex, e.ar, e.userW?.name, e.userS?.name, needS, S.style !== 'dict'].join('|');
   if (clipCache.has(k)) return clipCache.get(k);
   const out = {};
   out.w = e.userW ? await decCtx().decodeAudioData(await e.userW.arrayBuffer()) : await bankClip(e, 'w');
@@ -347,7 +356,7 @@ function drawStatic() {
   if (playing) return;
   const e0 = curEntry() || bank.find(b => b.w === 'savvy') || { w: 'savvy', pos: 'adj', ipa: '/ˈsævi/', pr: 'سَافِي', ar: 'ذكي وعملي / عارف وخبير', ex: 'My grandma is surprisingly savvy with phones.', exar: 'جدتي خبيرة بالموبايلات بشكل مفاجئ.' };
   const e = S.style === 'c_duo' ? duoEntry(sel.length ? duoGroups()[Math.floor(cur / DUO_MAX)] : [e0]) : e0;
-  const cached = [...clipCache.entries()].find(([k]) => k.startsWith(S.voice + '|' + e.w + '|'));
+  const cached = [...clipCache.entries()].find(([k]) => k.startsWith(PV.sig() + '|' + S.voice + '|' + e.w + '|'));
   const d = cached ? { w: cached[1].w?.duration, s: cached[1].s?.duration } : { w: 1, s: 2.8 };
   const o = optsFor(e), p = makePlan(S.style, e, d, o);
   const kd = kindOf(S.style);
@@ -591,7 +600,8 @@ async function boot() {
     use('sample').then(s => { sample = s; if (!s) { $('#sugAI').hidden = true; $('#addAI').hidden = true; } }).catch(() => { });
     use('downloads').then(d => downloads = d).catch(() => { });
   } else useOwnAI();
-  AI.mountSettings($('#aiBox'), ok => { if (!window.claude?.use) useOwnAI(); });
+PV.mount($('#pvBox'), () => clipCache.clear());
+AI.mountSettings($('#aiBox'), ok => { if (!window.claude?.use) useOwnAI(); });
   if (NATIVE) document.body.classList.add('native');
   // the Android app downloads updates in the background and tells us here
   const updBar = (html, color = '#1D7A3A') => {
