@@ -111,7 +111,7 @@ class MainActivity : ComponentActivity() {
             }
         }
         web.addJavascriptInterface(Bridge(), "NutqAndroid")
-        Thread { runCatching { checkUpdate() } }.start()
+        Thread { runUpdate() }.start()
         if (savedInstanceState == null) web.loadUrl("https://appassets.androidplatform.net/assets/web/index.html#words")
         else web.restoreState(savedInstanceState)
 
@@ -144,34 +144,57 @@ class MainActivity : ComponentActivity() {
         val f = File(filesDir, "web/manifest.json")
         if (f.isFile && JSONObject(f.readText()).getLong("v") < bundledManifest().getLong("v")) File(filesDir, "web").deleteRecursively()
     }
-    private fun fetch(url: String): ByteArray {
+    private fun fetchOnce(url: String): ByteArray {
         val c = URL(url).openConnection() as HttpURLConnection
-        c.connectTimeout = 15000; c.readTimeout = 60000; c.useCaches = false
+        c.connectTimeout = 20000; c.readTimeout = 120000; c.useCaches = false
         try { if (c.responseCode != 200) throw IllegalStateException("http ${c.responseCode}"); return c.inputStream.use { it.readBytes() } } finally { c.disconnect() }
     }
+    // a weak connection: try each file a few times before giving up
+    private fun fetch(url: String): ByteArray {
+        var last: Exception? = null
+        repeat(4) { i -> try { return fetchOnce(url) } catch (e: Exception) { last = e; Thread.sleep(2000L * (i + 1)) } }
+        throw last ?: IllegalStateException("fetch")
+    }
+    private fun js(code: String) = runOnUiThread { runCatching { web.evaluateJavascript(code, null) } }
+    @Volatile private var updating = false
+    private fun runUpdate() {
+        if (updating) return
+        updating = true
+        try { if (!checkUpdate()) js("window.__nutqUpdNone && window.__nutqUpdNone()") }
+        catch (e: Exception) { js("window.__nutqUpdFail && window.__nutqUpdFail()") }
+        finally { updating = false }
+    }
     private fun sha256(b: ByteArray) = MessageDigest.getInstance("SHA-256").digest(b).joinToString("") { "%02x".format(it) }
-    private fun checkUpdate() {
+    /** Downloads what changed on GitHub. Files already fetched by an interrupted try are kept and reused. */
+    private fun checkUpdate(): Boolean {
         val local = localManifest()
         val remote = JSONObject(String(fetch(raw + "manifest.json?t=" + System.currentTimeMillis() / 60000), Charsets.UTF_8))
-        if (remote.getLong("v") <= local.getLong("v")) return
+        if (remote.getLong("v") <= local.getLong("v")) return false
         val rf = remote.getJSONObject("files"); val lf = local.getJSONObject("files")
-        val stage = File(filesDir, "web-stage"); stage.deleteRecursively(); stage.mkdirs()
+        val stage = File(filesDir, "web-stage"); stage.mkdirs()
+        val need = rf.keys().asSequence().filter { k -> !k.contains("..") && !k.startsWith("/") && lf.optString(k) != rf.getString(k) }.toList()
         val changed = ArrayList<String>()
-        for (key in rf.keys()) {
-            if (key.contains("..") || key.startsWith("/")) continue
+        need.forEachIndexed { i, key ->
+            js("window.__nutqUpdProg && window.__nutqUpdProg(${i}, ${need.size})")
             val want = rf.getString(key)
-            if (lf.optString(key) == want) continue
-            val bytes = fetch(raw + key.split('/').joinToString("/") { Uri.encode(it) })
-            if (sha256(bytes) != want) throw IllegalStateException("bad file $key")
-            File(stage, key).apply { parentFile?.mkdirs(); writeBytes(bytes) }
+            val sf = File(stage, key)
+            if (!(sf.isFile && sha256(sf.readBytes()) == want)) {
+                // GitHub's cache can lag a few minutes after a push: retry a mismatched file before failing
+                var bytes = fetch(raw + key.split('/').joinToString("/") { Uri.encode(it) } + "?v=" + remote.getLong("v"))
+                if (sha256(bytes) != want) { Thread.sleep(20000); bytes = fetch(raw + key.split('/').joinToString("/") { Uri.encode(it) } + "?r=" + System.currentTimeMillis()) }
+                if (sha256(bytes) != want) throw IllegalStateException("bad file $key")
+                sf.apply { parentFile?.mkdirs(); writeBytes(bytes) }
+            }
             changed.add(key)
         }
+        js("window.__nutqUpdProg && window.__nutqUpdProg(${need.size}, ${need.size})")
         // everything arrived and checked out: put it in place, then record the new version
         val root = File(filesDir, "web")
         for (key in changed) { val dst = File(root, key); dst.parentFile?.mkdirs(); dst.delete(); File(stage, key).renameTo(dst) }
         File(root, "manifest.json").writeText(remote.toString())
         stage.deleteRecursively()
         runOnUiThread { web.evaluateJavascript("window.__nutqUpdated && window.__nutqUpdated(${changed.size})", null) }
+        return true
     }
 
     private inner class AssetHandler : WebViewAssetLoader.PathHandler {
@@ -179,7 +202,7 @@ class MainActivity : ComponentActivity() {
             val mime = when (path.substringAfterLast('.', "").lowercase()) {
                 "html" -> "text/html"; "js", "mjs" -> "text/javascript"; "css" -> "text/css"; "json" -> "application/json"
                 "mp3" -> "audio/mpeg"; "woff2" -> "font/woff2"; "png" -> "image/png"; "jpg", "jpeg" -> "image/jpeg"
-                "svg" -> "image/svg+xml"; "wasm" -> "application/wasm"; else -> "application/octet-stream"
+                "svg" -> "image/svg+xml"; "webp" -> "image/webp"; "mp4" -> "video/mp4"; "wasm" -> "application/wasm"; else -> "application/octet-stream"
             }
             // an updated copy downloaded from GitHub wins over the one packed in the APK
             val upd = if (path.startsWith("web/")) File(filesDir, path) else null
@@ -227,6 +250,9 @@ class MainActivity : ComponentActivity() {
 
     inner class Bridge {
         @JavascriptInterface fun hasModel(): Boolean = false
+        /** The page's «check for updates» button. */
+        @JavascriptInterface fun update() { Thread { runUpdate() }.start() }
+        @JavascriptInterface fun appVersion(): Int = 6
 
         /** Video production started / progressed / ended: keeps the app running in the background with a notification. */
         @JavascriptInterface fun work(on: Boolean, pct: Int, text: String) {

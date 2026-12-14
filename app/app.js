@@ -576,15 +576,22 @@ async function boot() {
   AI.mountSettings($('#aiBox'), ok => { if (!window.claude?.use) useOwnAI(); });
   if (NATIVE) document.body.classList.add('native');
   // the Android app downloads updates in the background and tells us here
+  const updBar = (html, color = '#1D7A3A') => {
+    let b = $('#updBar');
+    if (!b) { b = document.createElement('div'); b.id = 'updBar'; document.body.appendChild(b); }
+    b.style.cssText = `position:fixed;left:12px;right:12px;bottom:14px;z-index:99;background:${color};color:#fff;border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 6px 24px rgba(0,0,0,.3);font-weight:700`;
+    b.innerHTML = html; return b;
+  };
+  let manualUpd = false;
+  window.__nutqUpdProg = (i, n) => { if (n > 0 && i < n) updBar(`<span>⬇️ جارٍ تنزيل التحديث… ${i} من ${n} — خلّ التطبيق مفتوح</span>`, '#2F3B66'); };
   window.__nutqUpdated = () => {
-    if ($('#updBar')) return;
-    const b = document.createElement('div'); b.id = 'updBar';
-    b.style.cssText = 'position:fixed;left:12px;right:12px;bottom:14px;z-index:99;background:#1D7A3A;color:#fff;border-radius:16px;padding:12px 14px;display:flex;gap:10px;align-items:center;justify-content:space-between;box-shadow:0 6px 24px rgba(0,0,0,.3);font-weight:700';
-    b.innerHTML = '<span>وصل تحديث جديد للتطبيق ✨</span><span style="display:flex;gap:8px"><button class="btn sm" id="updNow">حدّث الآن</button><button class="btn sm" id="updLater">لاحقًا</button></span>';
-    document.body.appendChild(b);
+    const b = updBar('<span>وصل تحديث جديد للتطبيق ✨</span><span style="display:flex;gap:8px"><button class="btn sm" id="updNow">حدّث الآن</button><button class="btn sm" id="updLater">لاحقًا</button></span>');
     $('#updNow').onclick = () => location.reload();
     $('#updLater').onclick = () => b.remove();
   };
+  window.__nutqUpdFail = () => { const b = updBar('<span>تعذّر إكمال التحديث (الإنترنت ضعيف؟). الملفات التي نزلت محفوظة.</span><button class="btn sm" id="updRetry">أعد المحاولة</button>', '#8E2B2B'); $('#updRetry').onclick = () => { updBar('<span>⬇️ جارٍ التحقق…</span>', '#2F3B66'); NATIVE?.update?.(); }; };
+  window.__nutqUpdNone = () => { if (manualUpd) { manualUpd = false; const b = updBar('<span>✓ عندك آخر نسخة</span>'); setTimeout(() => b.remove(), 2500); } };
+  if (NATIVE?.update) { const btn = $('#checkUpd'); if (btn) { btn.hidden = false; btn.onclick = () => { manualUpd = true; updBar('<span>⬇️ جارٍ التحقق من التحديث…</span>', '#2F3B66'); NATIVE.update(); }; } }
 }
 boot();
 }
