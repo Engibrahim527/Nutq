@@ -7,6 +7,7 @@ import { CAST, CAST_IDS, loadCast } from './chars.js';
 import { openBgDecoder } from './bgdec.js';
 import * as PV from './provoice.js';
 import { STYLE3, NEED3, SET_N, pickSet } from './styles3.js';
+import { mountViral } from './viral.js';
 {
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 const store = {
@@ -38,7 +39,7 @@ const save = () => store.set('settings', S);
 let used = new Set(store.get('used', []));
 let bank = [], sugg = [], sel = store.get('sel', []), cur = 0, bankBin = [];
 const clipCache = new Map();
-let sample = null, downloads = null, exclude = new Set(), bgImg = null, bgVid = null, bgFile = null;
+let viral = null, sample = null, downloads = null, exclude = new Set(), bgImg = null, bgVid = null, bgFile = null;
 
 // ---------- helpers ----------
 let toastT;
@@ -51,9 +52,10 @@ const saveSel = () => store.set('sel', sel.map(({ userW, userS, ...e }) => e));
 
 // ---------- tabs ----------
 function route() {
-  let tab = (location.hash || '#words').slice(1); if (!['words', 'style', 'studio'].includes(tab)) tab = 'words';
+  let tab = (location.hash || '#viral').slice(1); if (!['viral', 'words', 'style', 'studio'].includes(tab)) tab = 'viral';
   document.body.dataset.tab = tab;
-  ['words', 'style', 'studio'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  ['viral', 'words', 'style', 'studio'].forEach(t => $('#tab-' + t).hidden = t !== tab);
+  if (tab !== 'viral') viral?.stop(); else viral?.refresh();
   $$('nav a').forEach(a => { if (a.dataset.tab === tab) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   if (tab === 'studio') renderEditor();
   drawStatic();
@@ -207,7 +209,7 @@ async function loadEngine() {
   const m = $('#engineMeter'), btn = $('#loadEngine'); btn.disabled = true; m.hidden = false;
   try {
     await tts.load((p, phase) => { m.firstElementChild.style.width = (p * 100).toFixed(1) + '%'; btn.textContent = phase === 'init' ? 'جاري التشغيل…' : `جاري التحميل ${Math.round(p * 100)}%`; });
-    toast('محرك الصوت جاهز'); engineUI();
+    toast('محرك الصوت جاهز'); engineUI(); viral?.refresh();
   } catch (e) { btn.disabled = false; btn.textContent = 'أعد المحاولة'; toast('تعذّر تحميل محرك الصوت. تأكد من الاتصال وأعد المحاولة.'); }
 }
 $('#loadEngine').addEventListener('click', loadEngine);
@@ -601,6 +603,17 @@ async function boot() {
     use('downloads').then(d => downloads = d).catch(() => { });
   } else useOwnAI();
 PV.mount($('#pvBox'), () => clipCache.clear());
+  viral = mountViral($('#tab-viral'), {
+    toast, native: !!NATIVE, page: () => S.page, dialect, voiceReady: () => tts.ready(),
+    voice: async text => tts.ready() ? f32ToBuffer(await tts.synth(text, S.voice, .9)) : nativeSynth(text, 'en'),
+    work: f => { try { if (f == null) NATIVE?.work?.(false, 100, 'الفيديو جاهز ✓ افتح التطبيق للحفظ والنشر'); else nativeWork(f, 'الرائج'); } catch (e) { } },
+    saveFile: async (name, blob, share, text, url) => {
+      if (NATIVE) { try { await nativeSave(name, blob, share, text); if (!share) toast('حُفظ الفيديو في المعرض (Movies/Nutq)'); } catch (err) { toast('تعذّر الحفظ، حاول مرة أخرى.'); } return; }
+      if (!downloads) { const a = document.createElement('a'); a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); return; }
+      try { await downloads.save({ filename: name, data: blob }); toast('تم حفظ الفيديو'); } catch (err) { toast('تعذّر التنزيل، حاول مرة أخرى.'); }
+    },
+  });
+  route();
 AI.mountSettings($('#aiBox'), ok => { if (!window.claude?.use) useOwnAI(); });
   if (NATIVE) document.body.classList.add('native');
   // the Android app downloads updates in the background and tells us here

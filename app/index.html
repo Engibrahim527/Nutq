@@ -103,9 +103,13 @@ summary{font-weight:800;cursor:pointer;min-height:36px}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .aibox summary{cursor:pointer;min-height:44px;display:flex;align-items:center}.ai-g{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px;align-items:center}.ai-g input,.ai-g select{flex:1;min-width:150px;min-height:44px;border-radius:12px;border:1px solid #ccc;padding:8px 10px;font:inherit}.ai-stat{font-size:14px;font-weight:700}
 .selchip{display:inline-flex;align-items:center;gap:4px;margin:3px 2px;padding:6px 10px;min-height:36px;border-radius:18px;border:1px solid #d33;background:#fff;color:#c22;font:inherit;font-weight:700;cursor:pointer}.selchip.clr{background:#c22;color:#fff}
+body[data-tab=viral] .stage{display:none!important}body[data-tab=viral] main{grid-template-columns:minmax(0,1fr)}
+.vwrap{display:grid;gap:18px;margin-top:14px;grid-template-columns:minmax(0,1fr)}@media(min-width:900px){.vwrap{grid-template-columns:minmax(0,1fr) 360px}}
+.vstage{display:grid;gap:10px;justify-items:center;align-content:start}@media(max-width:899px){.vstage{order:-1}.vstage .phone{width:min(62vw,280px)}}
+nav a[data-tab=viral]{background:rgba(255,255,255,.16)}
 </style>
 </head>
-<body data-tab="words">
+<body data-tab="viral">
 <header>
   <div class="top">
     <div class="logo">استوديو <mark>نُطق</mark> <small>صانع ريلز المفردات</small></div>
@@ -115,13 +119,15 @@ summary{font-weight:800;cursor:pointer;min-height:36px}
     <label class="page-in">اسم الصفحة <input id="page" type="text" value="نُطق | Nutq" aria-label="اسم الصفحة الذي يظهر في الفيديو"></label>
   </div>
   <nav>
+    <a href="#viral" data-tab="viral">🔥 الرائج</a>
     <a href="#words" data-tab="words"><b>1</b>الكلمات</a>
     <a href="#style" data-tab="style"><b>2</b>النمط</a>
     <a href="#studio" data-tab="studio"><b>3</b>الإنتاج</a>
   </nav>
 </header>
 <main>
-  <section id="tab-words">
+  <section id="tab-viral"></section>
+  <section id="tab-words" hidden>
     <h2>اختر كلمات اليوم</h2>
     <p class="hint">اختر المستوى والموضوع، ثم اطلب اقتراحات من البنك المدمج (فوري ومجاني) أو من الذكاء الاصطناعي. اضغط على الكلمة لاختيارها.</p>
     <h3>المستوى</h3>
