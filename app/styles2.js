@@ -112,6 +112,7 @@ function swirl(g, t, k) {
   for (let i = 0; i < 40; i++) { const a = rnd(i) * 7 + t * 4, r = (rnd(i + 3) * 500 + t * 900) % 620; g.strokeStyle = `rgba(255,255,240,${.18 * (1 - r / 620)})`; g.lineWidth = 3; g.beginPath(); g.arc(cx, cy, r, a, a + .5); g.stroke(); }
 }
 let BAND = null;
+let FASTBG = null, FASTF = null;
 function drawFast(ctx, t, e, p, o) {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, W, H);
   if (t < p.tEnd) {
@@ -136,7 +137,18 @@ function drawFast(ctx, t, e, p, o) {
     }
     // punch-in at each cut
     const last = [0, ...p.cuts].filter(c => t >= c).pop(), pk = clamp((t - last) / .12), ps = 1 + .04 * (1 - eOut(pk));
-    ctx.save(); ctx.translate(W / 2, BAND_Y + BAND_H / 2); ctx.scale(ps, ps); ctx.drawImage(band, -W / 2, -BAND_H / 2); ctx.restore();
+    // no black bars (Facebook reads them as a "border" / reposted clip): fill the whole frame with a soft, dark, moving copy of the shot
+    // shrink hard, then grow in two smooth steps: a cheap, soft blur that phones can do every frame
+    const sm = FASTBG || (FASTBG = [can(40, 24), can(320, 192)]), s1 = sm[0].getContext('2d'), s2 = sm[1].getContext('2d');
+    s1.imageSmoothingQuality = s2.imageSmoothingQuality = 'high';
+    s1.drawImage(band, 0, 0, 40, 24); s2.drawImage(sm[0], 0, 0, 320, 192);
+    ctx.save(); ctx.imageSmoothingQuality = 'high'; const cs = 1.12 + .03 * Math.sin(t * .6); ctx.translate(W / 2, H / 2); ctx.scale(cs, cs);
+    ctx.drawImage(sm[1], 6, 4, 308, 184, -H * 320 / 192 / 2, -H / 2, H * 320 / 192, H); ctx.restore();
+    ctx.fillStyle = 'rgba(0,0,0,.5)'; ctx.fillRect(0, 0, W, H);
+    // the sharp shot fades softly into it (no hard edge line)
+    const fb = FASTF || (FASTF = can(W, BAND_H)), fg = fb.getContext('2d'); fg.globalCompositeOperation = 'copy'; fg.drawImage(band, 0, 0);
+    fg.globalCompositeOperation = 'destination-in'; const mk = fg.createLinearGradient(0, 0, 0, BAND_H); mk.addColorStop(0, 'rgba(0,0,0,0)'); mk.addColorStop(.12, '#000'); mk.addColorStop(.88, '#000'); mk.addColorStop(1, 'rgba(0,0,0,0)'); fg.fillStyle = mk; fg.fillRect(0, 0, W, BAND_H); fg.globalCompositeOperation = 'source-over';
+    ctx.save(); ctx.translate(W / 2, BAND_Y + BAND_H / 2); ctx.scale(ps, ps); ctx.drawImage(fb, -W / 2, -BAND_H / 2); ctx.restore();
     // subtitles: pronunciation and meaning, outlined
     const sa = eOut(prog(t, .3, .3));
     if (sa > 0) {
@@ -315,11 +327,14 @@ function drawDuo(ctx, t, e, p, o, env) {
       const fs = Math.min(54, rowH * .62); enText(ctx, c.word, 300, y, 800, fs, F.en, '#3FE3F2'); arText(ctx, '=', W / 2, y, 800, fs, F.ar, '#FFFFFF', 60); arText(ctx, c.ar, 790, y, 800, fs, F.ar, '#FFFFFF', 400); ctx.restore(); });
     ctx.restore();
   }
-  // bottom bar
-  ctx.save(); const g = ctx.createLinearGradient(0, H - 150, 0, H); g.addColorStop(0, '#2E9E4F'); g.addColorStop(1, '#1D7A3A'); ctx.fillStyle = g; ctx.fillRect(0, H - 150, W, 150);
-  ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.fillRect(0, H - 150, W, 4);
-  arText(ctx, `تابع ${o.page || 'نُطق'} للمزيد`, W / 2, H - 100, 800, 44, F.ar, '#FFFFFF', 960);
-  arText(ctx, 'كلمة إنجليزية جديدة كل يوم', W / 2, H - 46, 700, 34, F.ar, 'rgba(255,255,255,.85)', 960); ctx.restore();
+  // follow call: a floating pill at the end only (a fixed bar along the edge reads as a "border" to Facebook)
+  const fa = eOut(prog(t, p.tEnd + 1.2, .5));
+  if (fa > 0) {
+    ctx.save(); ctx.globalAlpha = fa; ctx.translate(0, (1 - fa) * 30);
+    const txt = `تابع ${o.page || 'نُطق'} — كلمة إنجليزية جديدة كل يوم`; font(ctx, 800, 40, F.ar); ctx.direction = 'rtl'; const bw = Math.min(980, ctx.measureText(txt).width + 70);
+    ctx.fillStyle = 'rgba(20,24,40,.72)'; rr(ctx, (W - bw) / 2, H - 205, bw, 84, 42); ctx.fill();
+    arText(ctx, txt, W / 2, H - 162, 800, 40, F.ar, '#FFFFFF', bw - 40); ctx.restore();
+  }
   // names for the first seconds
   const na = eOut(prog(t, .95, .3)) * (1 - eOut(prog(t, 3.4, .5)));
   if (na > 0) { ctx.save(); ctx.globalAlpha = na; [[AX, A.name], [BX, B.name]].forEach(([x, n]) => { font(ctx, 800, 40, F.ar); ctx.direction = 'rtl'; const bw = ctx.measureText(n).width + 50; ctx.fillStyle = 'rgba(0,0,0,.55)'; rr(ctx, x - bw / 2, FY + 2, bw, 64, 32); ctx.fill(); arText(ctx, n, x, FY + 35, 800, 40, F.ar, '#FFFFFF', 400); }); ctx.restore(); }
